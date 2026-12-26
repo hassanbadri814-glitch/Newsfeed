@@ -17,7 +17,7 @@ class CategoryAndDedupTest {
             assertThat(FeedCatalog.sourcesFor(category)).isNotEmpty()
         }
         assertThat(FeedCatalog.sourcesFor(NewsCategory.DUTCH).map { it.name })
-            .containsAtLeast("NOS Nieuws", "NU.nl", "RTL Nieuws", "NRC")
+            .containsAtLeast("NOS Nieuws", "NU.nl", "RTL Nieuws", "NRC", "de Volkskrant", "Trouw", "AD")
         assertThat(FeedCatalog.sourcesFor(NewsCategory.WAR).map { it.name })
             .containsAtLeast("BBC World", "The Guardian World", "Al Jazeera", "NOS Buitenland")
         assertThat(FeedCatalog.sourcesFor(NewsCategory.MIDDLE_EAST).map { it.name })

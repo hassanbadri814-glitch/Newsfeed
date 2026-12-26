@@ -46,6 +46,7 @@ import nl.newsfeed.app.data.NewsArticle
 @Composable
 fun ArticleDetailScreen(
     article: NewsArticle,
+    clusterMembers: List<NewsArticle> = emptyList(),
     onBack: () -> Unit,
     onToggleOriginal: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -111,6 +112,7 @@ fun ArticleDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (article.translated) TranslatedPill()
+                    CorroborationBadge(article.corroborationCount)
                 }
                 Text(title, style = MaterialTheme.typography.headlineMedium)
                 Text(
@@ -137,6 +139,17 @@ fun ArticleDetailScreen(
                         Text(
                             "Origineel: ${article.originalTitle}",
                             style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (clusterMembers.size > 1) {
+                    Text("Bronvergelijking", style = MaterialTheme.typography.titleMedium)
+                    clusterMembers.forEach { member ->
+                        Text("${member.source}: ${member.title}")
+                        Text(
+                            "Origineel: ${member.originalTitle}",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

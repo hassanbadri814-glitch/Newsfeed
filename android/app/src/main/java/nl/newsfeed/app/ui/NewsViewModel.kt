@@ -17,6 +17,12 @@ import nl.newsfeed.app.data.NewsCategory
 import nl.newsfeed.app.data.NewsRepository
 import nl.newsfeed.app.data.SearchFilter
 import nl.newsfeed.app.data.SourceHealth
+import nl.newsfeed.app.data.StoryCluster
+import nl.newsfeed.app.intel.ActivityRadar
+import nl.newsfeed.app.intel.BriefingBuilder
+import nl.newsfeed.app.intel.BriefingSection
+import nl.newsfeed.app.intel.RegionActivity
+import nl.newsfeed.app.intel.StoryClusterer
 import nl.newsfeed.app.translate.DutchTranslator
 import nl.newsfeed.app.translate.TranslatorState
 
@@ -40,6 +46,13 @@ data class NewsUiState(
     val translationCacheCount: Int = 0,
     val originalOverrides: Set<String> = emptySet(),
     val articlesByCategory: Map<NewsCategory, List<NewsArticle>> = emptyMap(),
+    val clusters: List<StoryCluster> = emptyList(),
+    val radar: List<RegionActivity> = emptyList(),
+    val briefing: List<BriefingSection> = emptyList(),
+    val briefingOpen: Boolean = false,
+    val newOnly: Boolean = false,
+    val tab: AppTab = AppTab.NEWS,
+    val lastVisitAt: Long? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -58,6 +71,10 @@ class NewsViewModel(
     private val error = MutableStateFlow<String?>(null)
     private val failedSources = MutableStateFlow<List<String>>(emptyList())
     private val originalOverrides = MutableStateFlow<Set<String>>(emptySet())
+    private val briefingOpen = MutableStateFlow(false)
+    private val newOnly = MutableStateFlow(false)
+    private val tab = MutableStateFlow(AppTab.NEWS)
+    private val lastVisitAt = MutableStateFlow<Long?>(null)
 
     private val allCategoryArticles = combine(
         repository.observeCategory(NewsCategory.DUTCH),
@@ -90,19 +107,34 @@ class NewsViewModel(
         combine(repository.observeBookmarks(), repository.observeSourceHealth(), translator.state, repository.observeTranslationCount()) { saved, health, translatorState, cacheCount ->
             Extra(saved, health, translatorState, cacheCount)
         },
-    ) { quad, flags, load, extra ->
+        combine(briefingOpen, newOnly, tab, lastVisitAt) { briefing, fresh, currentTab, visit ->
+            UiBits(briefing, fresh, currentTab, visit)
+        },
+    ) { quad, flags, load, extra, ui ->
         val category = NewsCategory.entries[quad.index]
         val decorated = quad.articles.map { article ->
             article.copy(showingOriginal = article.id in quad.originals)
         }
         val visible = SearchFilter.apply(decorated, quad.query)
+        val allArticles = quad.byCategory.values.flatten()
+        val clusters = StoryClusterer.cluster(allArticles)
+        val annotated = StoryClusterer.annotate(allArticles).associateBy { it.id }
         val decoratedByCategory = quad.byCategory.mapValues { (_, list) ->
             SearchFilter.apply(
-                list.map { article -> article.copy(showingOriginal = article.id in quad.originals) },
+                list.map { article ->
+                    val clustered = annotated[article.id] ?: article
+                    clustered.copy(
+                        showingOriginal = article.id in quad.originals,
+                        isNewSinceVisit = ui.visit != null && (article.publishedAtMillis ?: 0L) > ui.visit,
+                    )
+                }.let { items -> if (ui.newOnly) items.filter { it.isNewSinceVisit } else items },
                 quad.query,
             )
         }
-        val selected = flags.selected?.copy(showingOriginal = flags.selected.id in quad.originals)
+        val selected = flags.selected?.let { article ->
+            val clustered = annotated[article.id] ?: article
+            clustered.copy(showingOriginal = article.id in quad.originals)
+        }
         NewsUiState(
             categoryIndex = quad.index,
             category = category,
@@ -123,14 +155,23 @@ class NewsViewModel(
             translatorState = extra.translator,
             translationCacheCount = extra.cacheCount,
             originalOverrides = quad.originals,
+            clusters = clusters,
+            radar = ActivityRadar.compute(allArticles),
+            briefing = BriefingBuilder.build(clusters),
+            briefingOpen = ui.briefing,
+            newOnly = ui.newOnly,
+            tab = ui.tab,
+            lastVisitAt = ui.visit,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsUiState())
 
     init {
         viewModelScope.launch {
+            lastVisitAt.value = repository.lastVisitAt()
             translator.ensureDutchModel()
             refreshCurrent(initial = true)
             runCatching { repository.refreshAll() }
+            repository.markVisit()
         }
     }
 
@@ -164,6 +205,9 @@ class NewsViewModel(
             NewsIntent.ToggleSources -> sourcesOpen.update { !it }
             NewsIntent.ToggleSaved -> savedOpen.update { !it }
             NewsIntent.RetryTranslationModel -> viewModelScope.launch { translator.ensureDutchModel() }
+            NewsIntent.ToggleBriefing -> briefingOpen.update { !it }
+            NewsIntent.ToggleNewOnly -> newOnly.update { !it }
+            is NewsIntent.SelectTab -> tab.value = intent.tab
         }
     }
 
@@ -213,6 +257,13 @@ class NewsViewModel(
         val health: List<SourceHealth>,
         val translator: TranslatorState,
         val cacheCount: Int,
+    )
+
+    private data class UiBits(
+        val briefing: Boolean,
+        val newOnly: Boolean,
+        val tab: AppTab,
+        val visit: Long?,
     )
 
     companion object {

@@ -56,7 +56,22 @@ data class NewsArticle(
     val bookmarked: Boolean = false,
     val read: Boolean = false,
     val showingOriginal: Boolean = false,
+    val clusterId: String? = null,
+    val corroborationCount: Int = 1,
+    val isNewSinceVisit: Boolean = false,
 )
+
+data class StoryCluster(
+    val id: String,
+    val lead: NewsArticle,
+    val members: List<NewsArticle>,
+    val sourceCount: Int,
+    val locationName: String?,
+    val regionId: String?,
+) {
+    val corroborationLabel: String =
+        if (sourceCount <= 1) "1 bron" else "✓ $sourceCount bronnen"
+}
 
 data class FeedFetchResult(
     val source: FeedSource,

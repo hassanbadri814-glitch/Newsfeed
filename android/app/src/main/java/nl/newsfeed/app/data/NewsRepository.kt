@@ -56,6 +56,34 @@ class NewsRepository(
             bookmarks.map { it.toArticle(read = it.articleId in readSet) }
         }
 
+    fun observeAllArticles(): Flow<List<NewsArticle>> =
+        combine(
+            database.articleDao().observeAll(),
+            database.bookmarkDao().observeIds(),
+            database.readStateDao().observeIds(),
+        ) { articles, bookmarks, readIds ->
+            val bookmarkSet = bookmarks.toSet()
+            val readSet = readIds.toSet()
+            articles.map { entity ->
+                entity.toArticle(
+                    bookmarked = entity.id in bookmarkSet,
+                    read = entity.id in readSet,
+                )
+            }
+        }
+
+    suspend fun lastVisitAt(): Long? = database.visitStateDao().get("main")?.lastVisitAtMillis
+
+    suspend fun markVisit(snapshotId: String? = null) {
+        database.visitStateDao().upsert(
+            nl.newsfeed.app.db.VisitStateEntity(
+                key = "main",
+                lastVisitAtMillis = System.currentTimeMillis(),
+                lastSnapshotId = snapshotId,
+            ),
+        )
+    }
+
     fun observeSourceHealth(): Flow<List<SourceHealth>> =
         database.sourceHealthDao().observeAll().map { list -> list.map { it.toModel() } }
 

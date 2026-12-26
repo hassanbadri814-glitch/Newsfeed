@@ -11,6 +11,9 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE categoryId = :categoryId ORDER BY publishedAtMillis DESC")
     fun observeByCategory(categoryId: String): Flow<List<ArticleEntity>>
 
+    @Query("SELECT * FROM articles ORDER BY publishedAtMillis DESC")
+    fun observeAll(): Flow<List<ArticleEntity>>
+
     @Query("SELECT * FROM articles WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ArticleEntity?
 
@@ -85,4 +88,31 @@ interface FeedCacheDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: FeedCacheEntity)
+}
+
+@Dao
+interface TerritorySnapshotDao {
+    @Query("SELECT * FROM territory_snapshots ORDER BY fetchedAtMillis DESC")
+    fun observeAll(): Flow<List<TerritorySnapshotEntity>>
+
+    @Query("SELECT * FROM territory_snapshots ORDER BY fetchedAtMillis DESC LIMIT 1")
+    suspend fun latest(): TerritorySnapshotEntity?
+
+    @Query("SELECT * FROM territory_snapshots WHERE snapshotId = :id LIMIT 1")
+    suspend fun get(id: String): TerritorySnapshotEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TerritorySnapshotEntity)
+
+    @Query("DELETE FROM territory_snapshots WHERE snapshotId NOT IN (SELECT snapshotId FROM territory_snapshots ORDER BY fetchedAtMillis DESC LIMIT 24)")
+    suspend fun trim()
+}
+
+@Dao
+interface VisitStateDao {
+    @Query("SELECT * FROM visit_state WHERE key = :key LIMIT 1")
+    suspend fun get(key: String): VisitStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: VisitStateEntity)
 }

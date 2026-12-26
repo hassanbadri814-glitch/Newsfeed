@@ -12,4 +12,13 @@ sealed interface NewsIntent {
     data object ToggleSources : NewsIntent
     data object ToggleSaved : NewsIntent
     data object RetryTranslationModel : NewsIntent
+    data object ToggleBriefing : NewsIntent
+    data object ToggleNewOnly : NewsIntent
+    data class SelectTab(val tab: AppTab) : NewsIntent
+}
+
+enum class AppTab(val labelNl: String) {
+    NEWS("Nieuws"),
+    MAP("Kaart"),
+    SAVED("Opgeslagen"),
 }

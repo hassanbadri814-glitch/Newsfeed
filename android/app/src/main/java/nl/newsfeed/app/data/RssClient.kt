@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import nl.newsfeed.app.db.FeedCacheDao
 import nl.newsfeed.app.db.FeedCacheEntity
@@ -18,8 +20,9 @@ class RssClient(
     private val feedCacheDao: FeedCacheDao,
 ) {
     suspend fun fetchAll(sources: List<FeedSource>): List<FeedFetchResult> = coroutineScope {
+        val gate = Semaphore(8)
         sources.map { source ->
-            async { fetchOne(source) }
+            async { gate.withPermit { fetchOne(source) } }
         }.awaitAll()
     }
 

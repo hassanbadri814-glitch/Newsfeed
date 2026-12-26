@@ -55,6 +55,22 @@ fun SourceBadge(source: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun CorroborationBadge(count: Int, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(999.dp),
+    ) {
+        Text(
+            text = if (count <= 1) "1 bron" else "✓ $count bronnen",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
 fun TranslatedPill(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
@@ -128,6 +144,8 @@ fun HeroStoryCard(
                         Spacer(Modifier.width(8.dp))
                         TranslatedPill()
                     }
+                    Spacer(Modifier.width(8.dp))
+                    CorroborationBadge(article.corroborationCount)
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -172,6 +190,8 @@ fun EditorialNewsCard(
                         Spacer(Modifier.width(8.dp))
                         TranslatedPill()
                     }
+                    Spacer(Modifier.width(8.dp))
+                    CorroborationBadge(article.corroborationCount)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(

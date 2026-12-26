@@ -75,3 +75,20 @@ data class FeedCacheEntity(
     val body: String,
     val storedAtMillis: Long,
 )
+
+@Entity(tableName = "territory_snapshots")
+data class TerritorySnapshotEntity(
+    @PrimaryKey val snapshotId: String,
+    val source: String,
+    val datetimeLabel: String?,
+    val fetchedAtMillis: Long,
+    val etag: String?,
+    val geojson: String,
+)
+
+@Entity(tableName = "visit_state")
+data class VisitStateEntity(
+    @PrimaryKey val key: String,
+    val lastVisitAtMillis: Long,
+    val lastSnapshotId: String?,
+)

@@ -9,19 +9,24 @@ import nl.newsfeed.app.data.NewsRepository
 import nl.newsfeed.app.data.RssClient
 import nl.newsfeed.app.db.AppDatabase
 import nl.newsfeed.app.db.RoomTranslationCache
+import nl.newsfeed.app.map.MapRepository
 import nl.newsfeed.app.translate.DutchTranslator
 import nl.newsfeed.app.work.NewsRefreshWorker
+import org.maplibre.android.MapLibre
 
 class NewsApp : Application(), ImageLoaderFactory {
     lateinit var database: AppDatabase
         private set
     lateinit var repository: NewsRepository
         private set
+    lateinit var mapRepository: MapRepository
+        private set
     lateinit var translator: DutchTranslator
         private set
 
     override fun onCreate() {
         super.onCreate()
+        MapLibre.getInstance(this)
         database = AppDatabase.create(this)
         translator = DutchTranslator(RoomTranslationCache(database.translationDao()))
         repository = NewsRepository(
@@ -29,6 +34,7 @@ class NewsApp : Application(), ImageLoaderFactory {
             rssClient = RssClient(RssClient.defaultClient(cacheDir), database.feedCacheDao()),
             translator = translator,
         )
+        mapRepository = MapRepository(this, database)
         NewsRefreshWorker.enqueue(this)
     }
 

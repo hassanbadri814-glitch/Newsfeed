@@ -13,8 +13,10 @@ import androidx.room.RoomDatabase
         ReadStateEntity::class,
         SourceHealthEntity::class,
         FeedCacheEntity::class,
+        TerritorySnapshotEntity::class,
+        VisitStateEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,6 +26,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun readStateDao(): ReadStateDao
     abstract fun sourceHealthDao(): SourceHealthDao
     abstract fun feedCacheDao(): FeedCacheDao
+    abstract fun territorySnapshotDao(): TerritorySnapshotDao
+    abstract fun visitStateDao(): VisitStateDao
 
     companion object {
         fun create(context: Context): AppDatabase =

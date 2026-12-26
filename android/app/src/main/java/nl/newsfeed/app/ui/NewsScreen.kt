@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,9 +21,13 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -53,19 +58,54 @@ import nl.newsfeed.app.data.NewsCategory
 import nl.newsfeed.app.translate.ModelStatus
 
 @Composable
-fun NewsAppRoot(viewModel: NewsViewModel) {
+fun NewsAppRoot(
+    viewModel: NewsViewModel,
+    mapViewModel: nl.newsfeed.app.ui.map.MapViewModel,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val selected = state.selectedArticle
     if (selected != null) {
         BackHandler { viewModel.onIntent(NewsIntent.CloseArticle) }
+        val cluster = state.clusters.firstOrNull { it.id == selected.clusterId }
         ArticleDetailScreen(
             article = selected,
+            clusterMembers = cluster?.members.orEmpty(),
             onBack = { viewModel.onIntent(NewsIntent.CloseArticle) },
             onToggleOriginal = { viewModel.onIntent(NewsIntent.ToggleOriginal(selected.id)) },
             onToggleBookmark = { viewModel.onIntent(NewsIntent.ToggleBookmark(selected.id)) },
         )
     } else {
-        NewsHomeScreen(state = state, onIntent = viewModel::onIntent)
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    AppTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = state.tab == tab,
+                            onClick = { viewModel.onIntent(NewsIntent.SelectTab(tab)) },
+                            icon = {
+                                Icon(
+                                    when (tab) {
+                                        AppTab.NEWS -> Icons.Outlined.Newspaper
+                                        AppTab.MAP -> Icons.Outlined.Map
+                                        AppTab.SAVED -> Icons.Outlined.Bookmarks
+                                    },
+                                    contentDescription = tab.labelNl,
+                                )
+                            },
+                            label = { Text(tab.labelNl) },
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            Box(Modifier.padding(padding)) {
+                when (state.tab) {
+                    AppTab.NEWS -> NewsHomeScreen(state = state, onIntent = viewModel::onIntent)
+                    AppTab.MAP -> nl.newsfeed.app.ui.map.MapScreen(mapViewModel)
+                    AppTab.SAVED -> SavedTab(state = state, onIntent = viewModel::onIntent)
+                }
+            }
+        }
     }
 }
 
@@ -113,6 +153,9 @@ private fun NewsHomeScreen(
                     IconButton(onClick = { onIntent(NewsIntent.ToggleSources) }) {
                         Icon(Icons.Outlined.Tune, contentDescription = "Bronnen en vertaling")
                     }
+                    TextButton(onClick = { onIntent(NewsIntent.ToggleBriefing) }) {
+                        Text("Briefing")
+                    }
                 },
                 scrollBehavior = scrollBehavior,
             )
@@ -129,6 +172,17 @@ private fun NewsHomeScreen(
                     scope.launch { pagerState.animateScrollToPage(index) }
                 },
             )
+            ActivityRadarBar(state.radar)
+            Row(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.newOnly,
+                    onClick = { onIntent(NewsIntent.ToggleNewOnly) },
+                    label = { Text("Nieuw sinds laatste bezoek") },
+                )
+            }
             if (state.searchOpen) {
                 OutlinedTextField(
                     value = state.query,
@@ -191,6 +245,26 @@ private fun NewsHomeScreen(
             },
             onDismiss = { onIntent(NewsIntent.ToggleSaved) },
         )
+    }
+    if (state.briefingOpen) {
+        BriefingSheet(sections = state.briefing, onDismiss = { onIntent(NewsIntent.ToggleBriefing) })
+    }
+}
+
+@Composable
+private fun SavedTab(state: NewsUiState, onIntent: (NewsIntent) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Opgeslagen", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(12.dp))
+        if (state.savedArticles.isEmpty()) {
+            Text("Nog niets bewaard.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(state.savedArticles, key = { it.id }) { article ->
+                    EditorialNewsCard(article = article, onClick = { onIntent(NewsIntent.OpenArticle(article.id)) })
+                }
+            }
+        }
     }
 }
 

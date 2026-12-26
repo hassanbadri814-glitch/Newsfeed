@@ -1,0 +1,1 @@
+{"version": 8, "name": "Terrein", "sources": {"opentopo": {"type": "raster", "tiles": ["https://tile.opentopomap.org/{z}/{x}/{y}.png"], "tileSize": 256, "attribution": "\u00a9 OpenStreetMap, SRTM | OpenTopoMap", "maxzoom": 17}}, "layers": [{"id": "opentopo", "type": "raster", "source": "opentopo"}]}

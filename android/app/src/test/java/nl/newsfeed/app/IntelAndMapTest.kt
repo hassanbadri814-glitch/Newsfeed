@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import nl.newsfeed.app.data.FeedCatalog
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.data.NewsCategory
+import nl.newsfeed.app.data.NewsRepository
 import nl.newsfeed.app.intel.ActivityRadar
 import nl.newsfeed.app.intel.BriefingBuilder
 import nl.newsfeed.app.intel.StoryClusterer
@@ -101,6 +102,33 @@ class IntelAndMapTest {
         assertThat(a).hasSize(1)
         val diff = TerritorialDiffEngine.diff(a, b)
         assertThat(diff.changedIds).isNotEmpty()
+    }
+
+    @Test
+    fun clusteringAndRadarStayBoundedOnFiftyFourFeedVolume() {
+        val now = 1_700_000_000_000L
+        val articles = (0 until 900).map { index ->
+            val source = "Bron ${index % 54}"
+            val title = when (index % 5) {
+                0 -> "Airstrike hits Kharkiv overnight sector $index"
+                1 -> "Kharkiv airstrike hits overnight city"
+                2 -> "Kabinet bespreekt begroting in Den Haag $index"
+                3 -> "Gaza talks resume after overnight strike"
+                else -> "NOS Sport wint bekerfinale $index"
+            }
+            article("id-$index", source, title, now - index * 60_000L)
+        }
+        val started = System.nanoTime()
+        val clusters = StoryClusterer.cluster(articles)
+        val annotated = StoryClusterer.annotate(articles, clusters)
+        val radar = ActivityRadar.compute(articles, now)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertThat(clusters).isNotEmpty()
+        assertThat(annotated).hasSize(900)
+        assertThat(radar).hasSize(4)
+        assertThat(elapsedMs).isLessThan(2500)
+        assertThat(NewsRepository.TRANSLATE_LIMIT).isEqualTo(80)
+        assertThat(NewsRepository.TRANSLATE_WRITE_BATCH).isEqualTo(8)
     }
 
     @Test

@@ -25,7 +25,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             NewsfeedTheme {
-                NewsAppRoot(viewModel, mapViewModel)
+                nl.newsfeed.app.ui.theme.GlassBackdrop {
+                    NewsAppRoot(viewModel, mapViewModel)
+                }
             }
         }
     }

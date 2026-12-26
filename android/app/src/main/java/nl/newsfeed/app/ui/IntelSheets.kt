@@ -22,10 +22,16 @@ import nl.newsfeed.app.intel.RegionActivity
 
 @Composable
 fun ActivityRadarBar(radar: List<RegionActivity>, modifier: Modifier = Modifier) {
-    Row(
-        modifier
+    nl.newsfeed.app.ui.theme.GlassCard(
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
+        radius = 18.dp,
+    ) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         radar.forEach { item ->
@@ -41,6 +47,7 @@ fun ActivityRadarBar(radar: List<RegionActivity>, modifier: Modifier = Modifier)
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,7 +56,10 @@ fun BriefingSheet(
     sections: List<BriefingSection>,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+    ) {
         Column(
             Modifier
                 .padding(20.dp)

@@ -19,6 +19,7 @@ class NewsRefreshWorker(
         val app = applicationContext as? NewsApp ?: return Result.retry()
         return try {
             app.repository.refreshAll()
+            app.repository.translateRecent()
             Result.success()
         } catch (_: Exception) {
             Result.retry()

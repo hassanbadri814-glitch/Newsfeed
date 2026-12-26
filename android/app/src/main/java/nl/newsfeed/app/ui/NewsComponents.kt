@@ -168,15 +168,12 @@ fun EditorialNewsCard(
 ) {
     val title = if (article.showingOriginal) article.originalTitle else article.title
     val summary = if (article.showingOriginal) article.originalSummary else article.summary
-    Surface(
+    nl.newsfeed.app.ui.theme.GlassCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 0.5.dp,
+        radius = 20.dp,
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SourceBadge(article.source)

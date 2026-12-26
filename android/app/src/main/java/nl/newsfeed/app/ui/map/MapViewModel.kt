@@ -3,11 +3,15 @@ package nl.newsfeed.app.ui.map
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.newsfeed.app.data.NewsRepository
@@ -43,6 +47,7 @@ data class MapUiState(
     val lastVisitAt: Long? = null,
 )
 
+@OptIn(FlowPreview::class)
 class MapViewModel(
     private val newsRepository: NewsRepository,
     private val mapRepository: MapRepository,
@@ -65,7 +70,12 @@ class MapViewModel(
     private val lastVisitAt = MutableStateFlow<Long?>(null)
 
     val state: StateFlow<MapUiState> = combine(
-        combine(territory, newsRepository.observeAllArticles(), mapRepository.observeSnapshots(), lastVisitAt) { terr, articles, snaps, visit ->
+        combine(
+            territory,
+            newsRepository.observeAllArticles().debounce(180),
+            mapRepository.observeSnapshots(),
+            lastVisitAt,
+        ) { terr, articles, snaps, visit ->
             Quad(terr, articles, snaps, visit)
         },
         combine(style, region, showTerritory, showEvents) { s, r, t, e -> StyleBits(s, r, t, e) },
@@ -97,7 +107,8 @@ class MapViewModel(
             refreshing = select.refreshing,
             lastVisitAt = quad.visit,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MapUiState())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MapUiState())
 
     init {
         viewModelScope.launch {

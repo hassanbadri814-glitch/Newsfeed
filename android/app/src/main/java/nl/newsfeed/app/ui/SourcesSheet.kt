@@ -33,7 +33,10 @@ fun SourcesStatusSheet(
     onRetryModel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()

@@ -3,12 +3,16 @@ package nl.newsfeed.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,7 +59,7 @@ data class NewsUiState(
     val lastVisitAt: Long? = null,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class NewsViewModel(
     private val repository: NewsRepository,
     private val translator: DutchTranslator,
@@ -88,13 +92,13 @@ class NewsViewModel(
             NewsCategory.MIDDLE_EAST to mideast,
             NewsCategory.SPORT to sport,
         )
-    }
+    }.debounce(180).flowOn(Dispatchers.Default)
 
     private val selectedArticle = selectedId.flatMapLatest { id ->
         if (id == null) kotlinx.coroutines.flow.flowOf(null) else repository.observeArticle(id)
     }
 
-    val state: StateFlow<NewsUiState> = combine(
+    private val contentState: StateFlow<NewsUiState> = combine(
         combine(categoryIndex, allCategoryArticles, query, originalOverrides) { index, byCategory, q, originals ->
             Quad(index, byCategory[NewsCategory.entries[index]].orEmpty(), q, originals, byCategory)
         },
@@ -104,8 +108,8 @@ class NewsViewModel(
         combine(loading, refreshing, error, failedSources) { load, refresh, err, fails ->
             LoadBits(load, refresh, err, fails)
         },
-        combine(repository.observeBookmarks(), repository.observeSourceHealth(), translator.state, repository.observeTranslationCount()) { saved, health, translatorState, cacheCount ->
-            Extra(saved, health, translatorState, cacheCount)
+        combine(repository.observeBookmarks(), repository.observeSourceHealth()) { saved, health ->
+            Extra(saved, health, TranslatorState(), 0)
         },
         combine(briefingOpen, newOnly, tab, lastVisitAt) { briefing, fresh, currentTab, visit ->
             UiBits(briefing, fresh, currentTab, visit)
@@ -118,7 +122,7 @@ class NewsViewModel(
         val visible = SearchFilter.apply(decorated, quad.query)
         val allArticles = quad.byCategory.values.flatten()
         val clusters = StoryClusterer.cluster(allArticles)
-        val annotated = StoryClusterer.annotate(allArticles).associateBy { it.id }
+        val annotated = StoryClusterer.annotate(allArticles, clusters).associateBy { it.id }
         val decoratedByCategory = quad.byCategory.mapValues { (_, list) ->
             SearchFilter.apply(
                 list.map { article ->
@@ -152,8 +156,8 @@ class NewsViewModel(
             refreshing = load.refreshing,
             error = load.error,
             failedSources = load.failed,
-            translatorState = extra.translator,
-            translationCacheCount = extra.cacheCount,
+            translatorState = TranslatorState(),
+            translationCacheCount = 0,
             originalOverrides = quad.originals,
             clusters = clusters,
             radar = ActivityRadar.compute(allArticles),
@@ -163,6 +167,18 @@ class NewsViewModel(
             tab = ui.tab,
             lastVisitAt = ui.visit,
         )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsUiState())
+
+    val state: StateFlow<NewsUiState> = combine(
+        contentState,
+        translator.state,
+        repository.observeTranslationCount(),
+    ) { content, translatorState, cacheCount ->
+        content.copy(
+            translatorState = translatorState,
+            translationCacheCount = cacheCount,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsUiState())
 
     init {
@@ -171,6 +187,7 @@ class NewsViewModel(
             translator.ensureDutchModel()
             refreshCurrent(initial = true)
             runCatching { repository.refreshAll() }
+            runCatching { repository.translateRecent() }
             repository.markVisit()
         }
     }
@@ -216,10 +233,14 @@ class NewsViewModel(
             if (initial) loading.value = true else if (pull) refreshing.value = true else loading.value = true
             error.value = null
             try {
-                val failures = repository.refresh(NewsCategory.entries[categoryIndex.value])
+                val category = NewsCategory.entries[categoryIndex.value]
+                val failures = repository.refresh(category)
                 failedSources.value = failures
                 if (state.value.articles.isEmpty() && failures.isNotEmpty()) {
                     error.value = "Geen berichten geladen. Controleer je internetverbinding."
+                }
+                viewModelScope.launch(Dispatchers.Default) {
+                    runCatching { repository.translateRecent(category) }
                 }
             } catch (e: Exception) {
                 error.value = e.message ?: "Laden mislukt"

@@ -3,12 +3,11 @@ package nl.newsfeed.app.intel
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.data.StoryCluster
 import nl.newsfeed.app.map.Gazetteer
-import kotlin.math.max
 
 object StoryClusterer {
     private val stopwords = setOf(
         "the", "and", "for", "with", "from", "that", "this", "after", "over", "into",
-        "een", "van", "het", "de", "een", "voor", "met", "naar", "over", "niet",
+        "een", "van", "het", "de", "voor", "met", "naar", "over", "niet",
         "says", "said", "news", "live", "update",
     )
 
@@ -31,14 +30,25 @@ object StoryClusterer {
 
         val tokens = articles.map { tokenize("${it.originalTitle} ${it.originalSummary}") }
         val places = articles.map { Gazetteer.locate("${it.originalTitle} ${it.originalSummary}") }
+        val buckets = HashMap<Long, MutableList<Int>>()
+        articles.forEachIndexed { index, article ->
+            val bucket = (article.publishedAtMillis ?: 0L) / windowMs
+            buckets.getOrPut(bucket) { mutableListOf() }.add(index)
+            buckets.getOrPut(bucket - 1) { mutableListOf() }
+        }
 
-        for (i in articles.indices) {
-            for (j in i + 1 until articles.size) {
-                if (!withinWindow(articles[i], articles[j], windowMs)) continue
+        articles.indices.forEach { i ->
+            val bucket = (articles[i].publishedAtMillis ?: 0L) / windowMs
+            val candidates = LinkedHashSet<Int>()
+            buckets[bucket]?.let(candidates::addAll)
+            buckets[bucket - 1]?.let(candidates::addAll)
+            buckets[bucket + 1]?.let(candidates::addAll)
+            candidates.forEach { j ->
+                if (j <= i) return@forEach
+                if (!withinWindow(articles[i], articles[j], windowMs)) return@forEach
                 val sim = jaccard(tokens[i], tokens[j])
                 val samePlace = places[i] != null && places[i]?.name == places[j]?.name
-                val related = sim >= 0.34 || (sim >= 0.22 && samePlace)
-                if (related) union(i, j)
+                if (sim >= 0.34 || (sim >= 0.22 && samePlace)) union(i, j)
             }
         }
 
@@ -92,11 +102,11 @@ object StoryClusterer {
         return kotlin.math.abs(ta - tb) <= windowMs
     }
 
-    fun annotate(articles: List<NewsArticle>): List<NewsArticle> {
-        val clusters = cluster(articles)
-        val byId = clusters.flatMap { cluster ->
-            cluster.members.map { it.id to cluster }
-        }.toMap()
+    fun annotate(articles: List<NewsArticle>, clusters: List<StoryCluster> = cluster(articles)): List<NewsArticle> {
+        val byId = HashMap<String, StoryCluster>(articles.size)
+        clusters.forEach { cluster ->
+            cluster.members.forEach { member -> byId[member.id] = cluster }
+        }
         return articles.map { article ->
             val cluster = byId[article.id]
             if (cluster == null) article else article.copy(
@@ -104,18 +114,5 @@ object StoryClusterer {
                 corroborationCount = cluster.sourceCount,
             )
         }
-    }
-
-    fun leadStories(articles: List<NewsArticle>): List<NewsArticle> {
-        val clusters = cluster(articles)
-        val seen = mutableSetOf<String>()
-        val leads = mutableListOf<NewsArticle>()
-        clusters.sortedByDescending { it.lead.publishedAtMillis ?: 0L }.forEach { cluster ->
-            if (seen.add(cluster.id)) leads += cluster.lead
-        }
-        articles.forEach { article ->
-            if (article.clusterId == null && seen.add(article.id)) leads += article
-        }
-        return leads.sortedByDescending { it.publishedAtMillis ?: 0L }
     }
 }

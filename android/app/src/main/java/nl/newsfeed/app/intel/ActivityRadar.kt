@@ -28,10 +28,12 @@ object ActivityRadar {
         articles: List<NewsArticle>,
         nowMillis: Long = System.currentTimeMillis(),
     ): List<RegionActivity> {
+        val located = articles.map { article ->
+            article to Gazetteer.locate("${article.originalTitle} ${article.originalSummary} ${article.title}")
+        }
         return regions.map { (id, label) ->
-            val relevant = articles.filter { article ->
-                val place = Gazetteer.locate("${article.originalTitle} ${article.originalSummary} ${article.title}")
-                place?.regionId == id || (id == "nl" && article.category.id == "nl")
+            val relevant = located.mapNotNull { (article, place) ->
+                if (place?.regionId == id || (id == "nl" && article.category.id == "nl")) article else null
             }
             val recent = relevant.count { ageHours(it, nowMillis) <= 6.0 }
             val baseline = relevant.count { ageHours(it, nowMillis) <= 24.0 }

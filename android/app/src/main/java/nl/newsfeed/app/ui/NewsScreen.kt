@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -76,24 +78,33 @@ fun NewsAppRoot(
         )
     } else {
         Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             bottomBar = {
-                NavigationBar {
+                nl.newsfeed.app.ui.theme.GlassBottomBar {
                     AppTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = state.tab == tab,
-                            onClick = { viewModel.onIntent(NewsIntent.SelectTab(tab)) },
-                            icon = {
-                                Icon(
-                                    when (tab) {
-                                        AppTab.NEWS -> Icons.Outlined.Newspaper
-                                        AppTab.MAP -> Icons.Outlined.Map
-                                        AppTab.SAVED -> Icons.Outlined.Bookmarks
-                                    },
-                                    contentDescription = tab.labelNl,
-                                )
-                            },
-                            label = { Text(tab.labelNl) },
-                        )
+                        val selected = state.tab == tab
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                                .clickable { viewModel.onIntent(NewsIntent.SelectTab(tab)) }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                when (tab) {
+                                    AppTab.NEWS -> Icons.Outlined.Newspaper
+                                    AppTab.MAP -> Icons.Outlined.Map
+                                    AppTab.SAVED -> Icons.Outlined.Bookmarks
+                                },
+                                contentDescription = tab.labelNl,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                tab.labelNl,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             },
@@ -132,33 +143,20 @@ private fun NewsHomeScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Nieuws", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "Betrouwbare bronnen · automatisch Nederlands",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { onIntent(NewsIntent.ToggleSearch) }) {
-                        Icon(Icons.Outlined.Search, contentDescription = "Zoeken")
-                    }
-                    IconButton(onClick = { onIntent(NewsIntent.ToggleSaved) }) {
-                        Icon(Icons.Outlined.Bookmarks, contentDescription = "Bewaard")
-                    }
-                    IconButton(onClick = { onIntent(NewsIntent.ToggleSources) }) {
-                        Icon(Icons.Outlined.Tune, contentDescription = "Bronnen en vertaling")
-                    }
-                    TextButton(onClick = { onIntent(NewsIntent.ToggleBriefing) }) {
-                        Text("Briefing")
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
+            nl.newsfeed.app.ui.theme.GlassTopBar(
+                title = "Nieuws",
+                subtitle = "Betrouwbare bronnen · automatisch Nederlands",
+            ) {
+                nl.newsfeed.app.ui.theme.GlassIconButton(Icons.Outlined.Search, "Zoeken") {
+                    onIntent(NewsIntent.ToggleSearch)
+                }
+                nl.newsfeed.app.ui.theme.GlassIconButton(Icons.Outlined.Tune, "Bronnen en vertaling") {
+                    onIntent(NewsIntent.ToggleSources)
+                }
+                nl.newsfeed.app.ui.theme.GlassPillButton("Briefing") { onIntent(NewsIntent.ToggleBriefing) }
+            }
         },
     ) { padding ->
         Column(
@@ -177,10 +175,10 @@ private fun NewsHomeScreen(
                 Modifier.padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
+                nl.newsfeed.app.ui.theme.GlassPillButton(
+                    label = "Nieuw sinds laatste bezoek",
                     selected = state.newOnly,
                     onClick = { onIntent(NewsIntent.ToggleNewOnly) },
-                    label = { Text("Nieuw sinds laatste bezoek") },
                 )
             }
             if (state.searchOpen) {
@@ -284,14 +282,10 @@ private fun CategoryPagerTabs(
                 if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                 label = "chipColor",
             )
-            FilterChip(
+            nl.newsfeed.app.ui.theme.GlassPillButton(
+                label = category.labelNl,
                 selected = selected,
                 onClick = { onSelect(index) },
-                label = { Text(category.labelNl) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = container,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                ),
             )
         }
     }

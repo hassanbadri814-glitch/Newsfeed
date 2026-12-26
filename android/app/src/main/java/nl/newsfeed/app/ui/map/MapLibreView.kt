@@ -100,19 +100,25 @@ fun MapLibreView(
                         )
                     }
                 }
-                map.addOnMapClickListener { latLng ->
-                    val screen = map.projection.toScreenLocation(latLng)
-                    val features = map.queryRenderedFeatures(screen, "events-circle", "territory-fill")
-                    val eventId = features.firstOrNull { it.hasProperty("eventId") }?.getStringProperty("eventId")
-                    if (eventId != null) {
-                        events.firstOrNull { it.id == eventId }?.let(onEventClick)
-                        true
-                    } else {
-                        val name = features.firstOrNull { it.hasProperty("name") }?.getStringProperty("name")
-                        if (!name.isNullOrBlank()) onTerritoryClick(name)
-                        name != null
+                if (!holder.clickAttached) {
+                    holder.clickAttached = true
+                    map.addOnMapClickListener { latLng ->
+                        val screen = map.projection.toScreenLocation(latLng)
+                        val features = map.queryRenderedFeatures(screen, "events-circle", "territory-fill")
+                        val eventId = features.firstOrNull { it.hasProperty("eventId") }?.getStringProperty("eventId")
+                        if (eventId != null) {
+                            holder.events.firstOrNull { it.id == eventId }?.let(holder.onEventClick)
+                            true
+                        } else {
+                            val name = features.firstOrNull { it.hasProperty("name") }?.getStringProperty("name")
+                            if (!name.isNullOrBlank()) holder.onTerritoryClick(name)
+                            name != null
+                        }
                     }
                 }
+                holder.events = events
+                holder.onEventClick = onEventClick
+                holder.onTerritoryClick = onTerritoryClick
             }
         },
     )
@@ -122,6 +128,11 @@ private class MapHolder {
     var map: MapLibreMap? = null
     var styleId: MapStyleId? = null
     var region: MapRegion? = null
+    var clickAttached: Boolean = false
+    var events: List<MapEvent> = emptyList()
+    var onEventClick: (MapEvent) -> Unit = {}
+    var onTerritoryClick: (String) -> Unit = {}
+    var lastRenderKey: String? = null
 }
 
 private fun renderLayers(

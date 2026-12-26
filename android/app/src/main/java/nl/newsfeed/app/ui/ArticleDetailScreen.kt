@@ -56,6 +56,7 @@ fun ArticleDetailScreen(
     val summary = if (article.showingOriginal) article.originalSummary else article.summary
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
                 title = { Text(article.source) },
@@ -144,24 +145,25 @@ fun ArticleDetailScreen(
                     }
                 }
                 if (clusterMembers.size > 1) {
-                    Text("Bronvergelijking", style = MaterialTheme.typography.titleMedium)
-                    clusterMembers.forEach { member ->
-                        Text("${member.source}: ${member.title}")
-                        Text(
-                            "Origineel: ${member.originalTitle}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    nl.newsfeed.app.ui.theme.GlassCard(modifier = Modifier.fillMaxWidth(), radius = 18.dp) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Bronvergelijking", style = MaterialTheme.typography.titleMedium)
+                            clusterMembers.forEach { member ->
+                                Text("${member.source}: ${member.title}")
+                                Text(
+                                    "Origineel: ${member.originalTitle}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
-                Button(
-                    onClick = { openArticle(context, article.link) },
+                nl.newsfeed.app.ui.theme.GlassPillButton(
+                    label = "Lees bij de bron",
+                    selected = true,
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Lees bij de bron")
-                }
+                ) { openArticle(context, article.link) }
             }
         }
     }

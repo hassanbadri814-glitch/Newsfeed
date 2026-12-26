@@ -80,41 +80,39 @@ fun MapScreen(viewModel: MapViewModel) {
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(MapRegion.entries) { region ->
-                    FilterChip(
+                    nl.newsfeed.app.ui.theme.GlassPillButton(
+                        label = region.labelNl,
                         selected = state.region == region,
                         onClick = { viewModel.setRegion(region) },
-                        label = { Text(region.labelNl) },
                     )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(state.showTerritory, viewModel::toggleTerritory, label = { Text("Terreinvlakken") })
-                }
-                item {
-                    FilterChip(state.showEvents, viewModel::toggleEvents, label = { Text("Gebeurtenissen") })
-                }
-                item {
-                    FilterChip(state.showTimeline, viewModel::toggleTimeline, label = { Text("Tijdslijn") })
-                }
-                item {
-                    FilterChip(state.autoRefresh, viewModel::toggleAutoRefresh, label = { Text("Live") })
-                }
-                item {
-                    FilterChip(state.newOnly, viewModel::toggleNewOnly, label = { Text("Nieuw sinds laatste bezoek") })
-                }
-                items(MapStyleId.entries) { style ->
-                    FilterChip(state.style == style, { viewModel.setStyle(style) }, label = { Text(style.labelNl) })
                 }
             }
         }
 
         Column(
             Modifier
-                .align(Alignment.BottomStart)
-                .padding(12.dp),
+                .align(Alignment.CenterEnd)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            nl.newsfeed.app.ui.theme.GlassPillButton("Vlakken", state.showTerritory, onClick = viewModel::toggleTerritory)
+            nl.newsfeed.app.ui.theme.GlassPillButton("Events", state.showEvents, onClick = viewModel::toggleEvents)
+            nl.newsfeed.app.ui.theme.GlassPillButton("Tijd", state.showTimeline, onClick = viewModel::toggleTimeline)
+            nl.newsfeed.app.ui.theme.GlassPillButton("Live", state.autoRefresh, onClick = viewModel::toggleAutoRefresh)
+            nl.newsfeed.app.ui.theme.GlassPillButton("Nieuw", state.newOnly, onClick = viewModel::toggleNewOnly)
+            MapStyleId.entries.forEach { style ->
+                nl.newsfeed.app.ui.theme.GlassPillButton(style.labelNl, state.style == style) { viewModel.setStyle(style) }
+            }
+        }
+
+        nl.newsfeed.app.ui.theme.GlassCard(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(12.dp)
+                .fillMaxWidth(0.78f),
+            radius = 18.dp,
+        ) {
+        Column(Modifier.padding(12.dp)) {
             val territory = state.territory
             Text(
                 text = buildString {
@@ -145,14 +143,18 @@ fun MapScreen(viewModel: MapViewModel) {
             }
             TextButton(onClick = viewModel::refresh) { Text(if (state.refreshing) "Verversen…" else "Verversen") }
         }
+        }
     }
 
     val event = translatedEvent ?: state.selectedEvent
     if (event != null) {
-        ModalBottomSheet(onDismissRequest = {
-            viewModel.selectEvent(null)
-            translatedEvent = null
-        }) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                viewModel.selectEvent(null)
+                translatedEvent = null
+            },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        ) {
             EventSheet(
                 event = event,
                 showOriginal = showOriginal,
@@ -226,7 +228,7 @@ private fun EventSheet(
         Text("Geodesische bereikringen", fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(50, 150, 300).forEach { km ->
-                FilterChip(km in rangeRingsKm, { onToggleRing(km) }, label = { Text("$km km") })
+                nl.newsfeed.app.ui.theme.GlassPillButton("$km km", km in rangeRingsKm) { onToggleRing(km) }
             }
         }
         TextButton(onClick = { openArticle(context, event.link) }) { Text("Lees bij de bron") }

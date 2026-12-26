@@ -61,7 +61,10 @@ fun NewsfeedTheme(
         else -> LightColors
     }
     MaterialTheme(
-        colorScheme = colors,
+        colorScheme = colors.copy(
+            background = Color.Transparent,
+            surface = colors.surface.copy(alpha = 0.72f),
+        ),
         typography = NewsTypography,
         content = content,
     )

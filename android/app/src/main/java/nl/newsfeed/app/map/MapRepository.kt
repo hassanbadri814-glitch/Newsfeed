@@ -112,16 +112,17 @@ class MapRepository(
         }
     }
 
-    suspend fun snapshotAt(id: String): TerritoryState? {
-        val entity = database.territorySnapshotDao().get(id) ?: return null
-        return entity.toState(emptySet(), true)
+    suspend fun snapshotAt(id: String): TerritoryState? = withContext(Dispatchers.Default) {
+        val entity = database.territorySnapshotDao().get(id) ?: return@withContext null
+        entity.toState(emptySet(), true)
     }
 
     fun eventsFromArticles(
         articles: List<NewsArticle>,
         lastVisitAt: Long?,
     ): List<MapEvent> {
-        val annotated = StoryClusterer.annotate(articles)
+        val clusters = StoryClusterer.cluster(articles)
+        val annotated = StoryClusterer.annotate(articles, clusters)
         return annotated.mapNotNull { article ->
             val place = Gazetteer.locate("${article.originalTitle} ${article.originalSummary} ${article.title}")
                 ?: return@mapNotNull null

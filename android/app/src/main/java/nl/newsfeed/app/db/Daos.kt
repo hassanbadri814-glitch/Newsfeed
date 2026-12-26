@@ -14,6 +14,9 @@ interface ArticleDao {
     @Query("SELECT * FROM articles ORDER BY publishedAtMillis DESC")
     fun observeAll(): Flow<List<ArticleEntity>>
 
+    @Query("SELECT * FROM articles WHERE categoryId = :categoryId ORDER BY publishedAtMillis DESC")
+    suspend fun getByCategory(categoryId: String): List<ArticleEntity>
+
     @Query("SELECT * FROM articles WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ArticleEntity?
 

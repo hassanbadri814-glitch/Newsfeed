@@ -1,8 +1,12 @@
 package nl.newsfeed.app.data
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import nl.newsfeed.app.db.AppDatabase
 import nl.newsfeed.app.db.ReadStateEntity
 import nl.newsfeed.app.db.SourceHealthEntity
@@ -19,6 +23,7 @@ class NewsRepository(
     private val rssClient: RssClient,
     private val translator: DutchTranslator,
 ) {
+    private val translateMutex = Mutex()
     fun observeCategory(category: NewsCategory): Flow<List<NewsArticle>> =
         combine(
             database.articleDao().observeByCategory(category.id),
@@ -89,7 +94,7 @@ class NewsRepository(
 
     fun observeTranslationCount(): Flow<Int> = database.translationDao().observeCount()
 
-    suspend fun refresh(category: NewsCategory): List<String> {
+    suspend fun refresh(category: NewsCategory): List<String> = withContext(Dispatchers.IO) {
         val sources = FeedCatalog.sourcesFor(category)
         val results = rssClient.fetchAll(sources)
         val failures = mutableListOf<String>()
@@ -108,19 +113,47 @@ class NewsRepository(
         }
 
         val unique = ArticleDeduplicator.sortNewestFirst(ArticleDeduplicator.deduplicate(mapped))
-        val translated = translateBatch(unique)
         val now = System.currentTimeMillis()
-        database.articleDao().upsertAll(translated.map { it.toEntity(now) })
+        database.articleDao().upsertAll(unique.map { it.toEntity(now) })
         database.articleDao().deleteStale(category.id, now - STALE_MS)
-        return failures
+        failures
     }
 
-    suspend fun refreshAll(): List<String> {
+    suspend fun refreshAll(): List<String> = withContext(Dispatchers.IO) {
         val failures = mutableListOf<String>()
         NewsCategory.entries.forEach { category ->
             failures += refresh(category)
         }
-        return failures
+        failures
+    }
+
+    suspend fun translateRecent(
+        category: NewsCategory? = null,
+        limit: Int = TRANSLATE_LIMIT,
+    ) = withContext(Dispatchers.Default) {
+        translateMutex.withLock {
+            val source = if (category == null) {
+                NewsCategory.entries.flatMap { database.articleDao().getByCategory(it.id) }
+            } else {
+                database.articleDao().getByCategory(category.id)
+            }
+            val pending = source
+                .map { it.toArticle() }
+                .filter { !it.translated && !LanguageDetector.isDutch("${it.originalTitle} ${it.originalSummary}", it.sourceLanguage) }
+                .sortedByDescending { it.publishedAtMillis ?: 0L }
+                .take(limit)
+            translator.markBatchProgress(0, pending.size)
+            val batch = mutableListOf<NewsArticle>()
+            pending.forEachIndexed { index, article ->
+                batch += translateArticle(article)
+                if (batch.size >= TRANSLATE_WRITE_BATCH || index == pending.lastIndex) {
+                    val now = System.currentTimeMillis()
+                    database.articleDao().upsertAll(batch.map { it.toEntity(now) })
+                    batch.clear()
+                }
+                translator.markBatchProgress(index + 1, pending.size)
+            }
+        }
     }
 
     suspend fun toggleBookmark(article: NewsArticle) {
@@ -169,15 +202,6 @@ class NewsRepository(
         )
     }
 
-    private suspend fun translateBatch(articles: List<NewsArticle>): List<NewsArticle> {
-        translator.markBatchProgress(0, articles.size)
-        return articles.mapIndexed { index, article ->
-            val translated = translateArticle(article)
-            translator.markBatchProgress(index + 1, articles.size)
-            translated
-        }
-    }
-
     private suspend fun translateArticle(article: NewsArticle): NewsArticle {
         val alreadyDutch = LanguageDetector.isDutch(
             "${article.originalTitle} ${article.originalSummary}",
@@ -208,5 +232,7 @@ class NewsRepository(
 
     companion object {
         private const val STALE_MS = 3L * 24 * 60 * 60 * 1000
+        const val TRANSLATE_LIMIT = 80
+        const val TRANSLATE_WRITE_BATCH = 8
     }
 }

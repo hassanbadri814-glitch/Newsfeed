@@ -1,13 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- All elements strictly inside 66x66 safe zone (21..87) -->
+
+    <!-- Globe translucent body fill -->
     <path
-        android:fillColor="#F4C15D"
-        android:pathData="M30,34h48v8H30zM30,50h48v8H30zM30,66h32v8H30z" />
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:fillColor="#1838BDF8" />
+
+    <!-- Radar sweep wedge (northeast quadrant) -->
+    <path android:pathData="M54,54 L54,28 A26,26 0 0,1 75.0,38.7 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="54"
+                android:endX="74"
+                android:endY="36">
+                <item android:color="#6638BDF8" android:offset="0.0" />
+                <item android:color="#B338BDF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Outer globe ring -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M72,66c6.6,0 12,5.4 12,12s-5.4,12 -12,12 -12,-5.4 -12,-12 5.4,-12 12,-12zM72,70c-4.4,0 -8,3.6 -8,8s3.6,8 8,8 8,-3.6 8,-8 -3.6,-8 -8,-8z" />
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeWidth="2.0"
+        android:strokeColor="#D97DD3FC"
+        android:fillColor="#00000000" />
+
+    <!-- Inner radar range ring -->
+    <path
+        android:pathData="M54,39 A15,15 0 1,1 53.99,39 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#667DD3FC"
+        android:fillColor="#00000000" />
+
+    <!-- Meridian ellipse -->
+    <path
+        android:pathData="M54,28 C64,34 64,74 54,80 C44,74 44,34 54,28 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#667DD3FC"
+        android:fillColor="#00000000" />
+
+    <!-- Equator & latitude arcs -->
+    <path
+        android:pathData="M28,54 L80,54"
+        android:strokeWidth="1.2"
+        android:strokeColor="#557DD3FC"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M33,41 C45,45 63,45 75,41"
+        android:strokeWidth="1.1"
+        android:strokeColor="#4D7DD3FC"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M33,67 C45,63 63,63 75,67"
+        android:strokeWidth="1.1"
+        android:strokeColor="#4D7DD3FC"
+        android:fillColor="#00000000" />
+
+    <!-- Radar sweep beam -->
+    <path
+        android:pathData="M54,54 L75.0,38.7"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:strokeColor="#FF7DD3FC" />
+
+    <!-- Center pulse core -->
+    <path
+        android:pathData="M54,54m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0"
+        android:fillColor="#FF38BDF8" />
+
+    <!-- Editorial folded signal ribbon (pure ice white) -->
+    <path
+        android:pathData="M26,60 L44,60 L53,68 L82,68 L79.5,73.5 L51.5,73.5 L42.5,65.5 L28.5,65.5 Z"
+        android:fillColor="#FFF8FAFC" />
+    <path
+        android:pathData="M28.5,65.5 L42.5,65.5 L51.5,73.5 L79.5,73.5 L78.2,76.0 L50.5,76.0 L41.5,68.0 L29.8,68.0 Z"
+        android:fillColor="#B3CBD5E1" />
+
+    <!-- Live tactical signal beacon (amber diamond + soft halo) -->
+    <path
+        android:pathData="M38,40m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0"
+        android:fillColor="#40F59E0B" />
+    <path
+        android:pathData="M38,35 L43,40 L38,45 L33,40 Z"
+        android:fillColor="#FFF59E0B" />
+    <path
+        android:pathData="M38,37.8 L40.2,40 L38,42.2 L35.8,40 Z"
+        android:fillColor="#FFFEF3C7" />
 </vector>

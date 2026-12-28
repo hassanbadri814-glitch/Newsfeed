@@ -10,6 +10,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object FeedParser {
+    private const val MRSS_NS = "http://search.yahoo.com/mrss/"
+
     init {
         // JVM unit tests ship a stub android.jar parser; prefer kxml2 when it is on the classpath.
         try {
@@ -23,20 +25,18 @@ object FeedParser {
         }
     }
 
-    private val rfc822 = DateTimeFormatter.ofPattern(
-        "EEE, dd MMM yyyy HH:mm:ss Z",
-        Locale.US,
-    )
-    private val rfc822NoDay = DateTimeFormatter.ofPattern(
-        "dd MMM yyyy HH:mm:ss Z",
-        Locale.US,
-    )
+    private val factoryLocal = ThreadLocal.withInitial {
+        XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }
+    }
+    private val imgSrcRegex = Regex("""<img[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    private val rfc822 = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US)
+    private val rfc822NoDay = DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm:ss Z", Locale.US)
+    private val rfc822ZoneName = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss z", Locale.US)
 
     fun parse(xml: String): List<RawFeedItem> {
         if (xml.isBlank()) return emptyList()
-        val factory = XmlPullParserFactory.newInstance()
-        factory.isNamespaceAware = true
-        val parser = factory.newPullParser()
+        val parser = factoryLocal.get().newPullParser()
         parser.setInput(StringReader(xml.trim()))
 
         val items = mutableListOf<RawFeedItem>()
@@ -65,9 +65,29 @@ object FeedParser {
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.name.equals(itemTag, ignoreCase = true))) {
             if (event == XmlPullParser.START_TAG) {
-                when (parser.name.lowercase(Locale.US)) {
+                val localName = parser.name.lowercase(Locale.US)
+                val ns = parser.namespace.orEmpty()
+                when (localName) {
                     "title" -> title = readText(parser)
-                    "description", "summary", "content", "encoded" -> {
+                    "content" -> {
+                        val mediaUrl = parser.getAttributeValue(null, "url")
+                            ?: parser.getAttributeValue(MRSS_NS, "url")
+                        if (!mediaUrl.isNullOrBlank() && (ns == MRSS_NS || parser.attributeCount > 0)) {
+                            if (imageUrl == null) imageUrl = mediaUrl
+                            skipTag(parser)
+                        } else {
+                            val text = readText(parser)
+                            if (summary.isBlank()) summary = text
+                            if (imageUrl == null) imageUrl = extractImage(text)
+                        }
+                    }
+                    "thumbnail" -> {
+                        val url = parser.getAttributeValue(null, "url")
+                            ?: parser.getAttributeValue(MRSS_NS, "url")
+                        if (!url.isNullOrBlank() && imageUrl == null) imageUrl = url
+                        skipTag(parser)
+                    }
+                    "description", "summary", "encoded" -> {
                         val text = readText(parser)
                         if (summary.isBlank()) summary = text
                         if (imageUrl == null) imageUrl = extractImage(text)
@@ -92,11 +112,7 @@ object FeedParser {
                         if (!url.isNullOrBlank() && (type.startsWith("image") || imageUrl == null)) {
                             imageUrl = url
                         }
-                    }
-                    "content", "thumbnail" -> {
-                        val url = parser.getAttributeValue(null, "url")
-                            ?: parser.getAttributeValue("http://search.yahoo.com/mrss/", "url")
-                        if (!url.isNullOrBlank() && imageUrl == null) imageUrl = url
+                        skipTag(parser)
                     }
                 }
             }
@@ -124,7 +140,7 @@ object FeedParser {
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.name == tag)) {
             when (event) {
-                XmlPullParser.TEXT, XmlPullParser.CDSECT, XmlPullParser.COMMENT ->
+                XmlPullParser.TEXT, XmlPullParser.CDSECT ->
                     builder.append(parser.text ?: "")
                 XmlPullParser.START_TAG -> builder.append(readText(parser))
                 XmlPullParser.END_DOCUMENT -> return builder.toString().trim()
@@ -134,31 +150,32 @@ object FeedParser {
         return builder.toString().trim()
     }
 
+    private fun skipTag(parser: XmlPullParser) {
+        val tag = parser.name
+        var depth = 1
+        while (depth > 0) {
+            val event = parser.next()
+            when (event) {
+                XmlPullParser.START_TAG -> depth++
+                XmlPullParser.END_TAG -> if (parser.name == tag || depth > 0) depth--
+                XmlPullParser.END_DOCUMENT -> return
+            }
+        }
+    }
+
     private fun extractImage(html: String): String? {
-        val match = Regex("""<img[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(html)
-        return match?.groupValues?.getOrNull(1)
+        if ("<img" !in html.lowercase(Locale.US)) return null
+        return imgSrcRegex.find(html)?.groupValues?.getOrNull(1)
     }
 
     fun parseDate(raw: String?): Long? {
         if (raw.isNullOrBlank()) return null
         val value = raw.trim()
-        val parsers = listOf<(String) -> Long?>(
-            { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
-            { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() },
-            { runCatching { ZonedDateTime.parse(it, rfc822).toInstant().toEpochMilli() }.getOrNull() },
-            { runCatching { ZonedDateTime.parse(it, rfc822NoDay).toInstant().toEpochMilli() }.getOrNull() },
-            {
-                runCatching {
-                    ZonedDateTime.parse(
-                        it,
-                        DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss z", Locale.US),
-                    ).toInstant().toEpochMilli()
-                }.getOrNull()
-            },
-        )
-        parsers.forEach { parser ->
-            parser(value)?.let { return it }
-        }
+        runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching { OffsetDateTime.parse(value).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching { ZonedDateTime.parse(value, rfc822).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching { ZonedDateTime.parse(value, rfc822NoDay).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+        runCatching { ZonedDateTime.parse(value, rfc822ZoneName).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
         return null
     }
 }

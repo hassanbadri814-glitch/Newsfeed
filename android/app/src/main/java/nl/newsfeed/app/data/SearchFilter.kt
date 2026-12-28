@@ -5,13 +5,11 @@ object SearchFilter {
         val needle = query.trim().lowercase()
         if (needle.isBlank()) return articles
         return articles.filter { article ->
-            listOf(
-                article.title,
-                article.summary,
-                article.originalTitle,
-                article.originalSummary,
-                article.source,
-            ).any { it.lowercase().contains(needle) }
+            article.title.contains(needle, ignoreCase = true) ||
+                article.summary.contains(needle, ignoreCase = true) ||
+                article.originalTitle.contains(needle, ignoreCase = true) ||
+                article.originalSummary.contains(needle, ignoreCase = true) ||
+                article.source.contains(needle, ignoreCase = true)
         }
     }
 }

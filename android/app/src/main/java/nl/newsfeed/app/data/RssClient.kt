@@ -1,5 +1,6 @@
 package nl.newsfeed.app.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -12,17 +13,21 @@ import nl.newsfeed.app.db.FeedCacheEntity
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class RssClient(
     private val client: OkHttpClient,
     private val feedCacheDao: FeedCacheDao,
 ) {
+    private val globalGate = Semaphore(MAX_CONCURRENT_REQUESTS)
+
     suspend fun fetchAll(sources: List<FeedSource>): List<FeedFetchResult> = coroutineScope {
-        val gate = Semaphore(8)
         sources.map { source ->
-            async { gate.withPermit { fetchOne(source) } }
+            async { globalGate.withPermit { fetchOne(source) } }
         }.awaitAll()
     }
 
@@ -33,7 +38,7 @@ class RssClient(
         var lastError = "Onbekende fout"
         var lastCode: Int? = null
 
-        for (agent in agents) {
+        for ((index, agent) in agents.withIndex()) {
             try {
                 val requestBuilder = Request.Builder()
                     .url(source.url)
@@ -46,24 +51,29 @@ class RssClient(
                 client.newCall(requestBuilder.build()).execute().use { response ->
                     lastCode = response.code
                     if (response.code == 304 && cached != null) {
-                        val parsed = FeedParser.parse(cached.body)
+                        // Skip expensive XML re-parsing when upstream confirms nothing changed.
                         return@withContext FeedFetchResult(
                             source = source,
-                            items = parsed,
+                            items = emptyList(),
                             durationMs = System.currentTimeMillis() - started,
                             fromCache = true,
                             httpCode = 304,
+                            notModified = true,
                         )
                     }
                     if (!response.isSuccessful) {
                         lastError = "HTTP ${response.code}"
+                        // Only retry with alternate User-Agent on bot-blocking status codes.
+                        if (index == 0 && response.code !in RETRY_UA_CODES) break
                         return@use
                     }
-                    val body = response.body?.string().orEmpty()
+                    val body = response.body?.readTextLimited(MAX_FEED_BYTES).orEmpty()
                     if (!looksLikeFeed(body)) {
                         lastError = "Geen geldige feed"
-                        return@use
+                        if (index == 0) return@use
+                        break
                     }
+                    val parsed = FeedParser.parse(body)
                     feedCacheDao.upsert(
                         FeedCacheEntity(
                             sourceName = source.name,
@@ -75,32 +85,37 @@ class RssClient(
                     )
                     return@withContext FeedFetchResult(
                         source = source,
-                        items = FeedParser.parse(body),
+                        items = parsed,
                         durationMs = System.currentTimeMillis() - started,
                         fromCache = response.cacheResponse != null && response.networkResponse == null,
                         httpCode = response.code,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (error: Exception) {
                 lastError = error.message ?: error.javaClass.simpleName
+                // Don't double-wait on network timeouts.
+                if (error is IOException) break
             }
         }
 
         if (cached != null) {
             return@withContext FeedFetchResult(
                 source = source,
-                items = FeedParser.parse(cached.body),
+                items = emptyList(),
                 error = lastError,
                 durationMs = System.currentTimeMillis() - started,
                 fromCache = true,
                 httpCode = lastCode,
+                notModified = true,
             )
         }
 
         val fallback = source.fallbackUrl
         if (!fallback.isNullOrBlank() && fallback != source.url) {
             val fallbackResult = fetchOne(source.copy(url = fallback, fallbackUrl = null))
-            if (fallbackResult.items.isNotEmpty()) {
+            if (fallbackResult.items.isNotEmpty() || fallbackResult.notModified) {
                 return@withContext fallbackResult.copy(
                     source = source,
                     error = lastError,
@@ -119,22 +134,46 @@ class RssClient(
     }
 
     companion object {
+        const val MAX_CONCURRENT_REQUESTS = 10
+        const val MAX_FEED_BYTES = 5 * 1024 * 1024
+        private val RETRY_UA_CODES = setOf(401, 403, 406, 429)
+
         const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-        const val APP_UA = "NewsfeedAndroid/1.0 (https://github.com/hassanbadri814-glitch/Newsfeed)"
+        const val APP_UA = "NewsfeedAndroid/2.0 (https://github.com/hassanbadri814-glitch/Newsfeed)"
 
         fun looksLikeFeed(body: String): Boolean {
             if (body.isBlank()) return false
-            val lower = body.lowercase()
-            return lower.contains("<rss") || lower.contains("<feed") || lower.contains("<item") || lower.contains("<entry")
+            return body.contains("<rss", ignoreCase = true) ||
+                body.contains("<feed", ignoreCase = true) ||
+                body.contains("<item", ignoreCase = true) ||
+                body.contains("<entry", ignoreCase = true)
+        }
+
+        fun ResponseBody.readTextLimited(maxBytes: Int): String {
+            byteStream().use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IOException("Feed overschrijdt limiet van ${maxBytes / (1024 * 1024)} MB")
+                    }
+                    output.write(buffer, 0, read)
+                }
+                return output.toString(Charsets.UTF_8.name())
+            }
         }
 
         fun defaultClient(cacheDir: File): OkHttpClient =
             OkHttpClient.Builder()
-                .cache(Cache(File(cacheDir, "http_feed_cache"), 20L * 1024 * 1024))
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .callTimeout(18, TimeUnit.SECONDS)
+                .cache(Cache(File(cacheDir, "http_feed_cache"), 24L * 1024 * 1024))
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(14, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
     }

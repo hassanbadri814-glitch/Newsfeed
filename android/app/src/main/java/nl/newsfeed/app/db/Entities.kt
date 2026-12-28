@@ -6,7 +6,13 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "articles",
-    indices = [Index("categoryId"), Index("publishedAtMillis"), Index("link")],
+    indices = [
+        Index("categoryId"),
+        Index("publishedAtMillis"),
+        Index("link"),
+        Index(value = ["categoryId", "fetchedAtMillis"]),
+        Index("translated"),
+    ],
 )
 data class ArticleEntity(
     @PrimaryKey val id: String,
@@ -76,7 +82,10 @@ data class FeedCacheEntity(
     val storedAtMillis: Long,
 )
 
-@Entity(tableName = "territory_snapshots")
+@Entity(
+    tableName = "territory_snapshots",
+    indices = [Index("fetchedAtMillis")],
+)
 data class TerritorySnapshotEntity(
     @PrimaryKey val snapshotId: String,
     val source: String,
@@ -84,6 +93,17 @@ data class TerritorySnapshotEntity(
     val fetchedAtMillis: Long,
     val etag: String?,
     val geojson: String,
+)
+
+/**
+ * Lightweight projection omitting the large GeoJSON blob so timeline observation
+ * never loads all 24 snapshots into memory at once.
+ */
+data class TerritorySnapshotMeta(
+    val snapshotId: String,
+    val source: String,
+    val datetimeLabel: String?,
+    val fetchedAtMillis: Long,
 )
 
 @Entity(tableName = "visit_state")

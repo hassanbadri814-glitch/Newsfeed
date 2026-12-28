@@ -3,6 +3,7 @@ package nl.newsfeed.app.ui.map
 import android.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -10,50 +11,77 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import nl.newsfeed.app.map.Geodesic
+import nl.newsfeed.app.NewsApp
 import nl.newsfeed.app.map.MapEvent
 import nl.newsfeed.app.map.MapRegion
+import nl.newsfeed.app.map.MapRepository
 import nl.newsfeed.app.map.MapStyleId
-import org.json.JSONArray
-import org.json.JSONObject
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.HeatmapLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 
 @Composable
 fun MapLibreView(
+    isVisible: Boolean,
     style: MapStyleId,
     region: MapRegion,
-    territoryGeoJson: String?,
+    cameraResetToken: Int,
+    tilt3d: Boolean,
+    territoryKey: String,
+    territoryGeoJson: String,
+    eventsGeoJson: String,
+    eventsRenderKey: Int,
+    ringsGeoJson: String,
+    ringsRenderKey: Int,
     events: List<MapEvent>,
     showTerritory: Boolean,
     showEvents: Boolean,
-    selectedEvent: MapEvent?,
-    rangeRingsKm: List<Int>,
+    showHeatmap: Boolean,
+    clusterEnabled: Boolean,
     onEventClick: (MapEvent) -> Unit,
     onTerritoryClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val mapView = remember { MapView(context) }
+
+    // Lazy-init native MapLibre library only when the Map tab is actually rendered.
+    val mapView = remember {
+        (context.applicationContext as? NewsApp)?.ensureMapLibreInitialized()
+        MapView(context)
+    }
     val holder = remember { MapHolder() }
+
+    // Keep MapView alive across tab switches while pausing/resuming GL rendering cleanly.
+    LaunchedEffect(isVisible) {
+        if (isVisible) {
+            mapView.onStart()
+            mapView.onResume()
+        } else {
+            mapView.onPause()
+            mapView.onStop()
+        }
+    }
 
     DisposableEffect(lifecycle, mapView) {
         mapView.onCreate(null)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_START -> if (holder.visible) mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> if (holder.visible) mapView.onResume()
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
                 Lifecycle.Event.ON_STOP -> mapView.onStop()
                 else -> Unit
@@ -66,59 +94,138 @@ fun MapLibreView(
         }
     }
 
+    holder.visible = isVisible
+    holder.events = events
+    holder.onEventClick = onEventClick
+    holder.onTerritoryClick = onTerritoryClick
+
     AndroidView(
         factory = { mapView },
         modifier = modifier,
         update = { view ->
             view.getMapAsync { map ->
                 holder.map = map
-                val applyData = {
-                    renderLayers(
-                        map = map,
-                        territoryGeoJson = territoryGeoJson,
-                        events = events,
-                        showTerritory = showTerritory,
-                        showEvents = showEvents,
-                        selectedEvent = selectedEvent,
-                        rangeRingsKm = rangeRingsKm,
-                    )
+                map.uiSettings.apply {
+                    isAttributionEnabled = true
+                    isLogoEnabled = false
+                    isCompassEnabled = true
+                    isRotateGesturesEnabled = true
+                    isTiltGesturesEnabled = true
                 }
-                if (holder.styleId != style) {
+
+                val targetTilt = if (tilt3d) 48.0 else 0.0
+
+                val syncAllLayers = { loadedStyle: Style, forceRebind: Boolean ->
+                    ensureLayers(loadedStyle, clusterEnabled)
+
+                    if (forceRebind || holder.territoryKey != territoryKey) {
+                        holder.territoryKey = territoryKey
+                        upsertPlainSource(loadedStyle, SOURCE_TERRITORY, territoryGeoJson)
+                    }
+                    if (forceRebind || holder.eventsKey != eventsRenderKey) {
+                        holder.eventsKey = eventsRenderKey
+                        upsertEventsSource(loadedStyle, eventsGeoJson, clusterEnabled)
+                        upsertPlainSource(loadedStyle, SOURCE_HEATMAP, eventsGeoJson)
+                    }
+                    if (forceRebind || holder.ringsKey != ringsRenderKey) {
+                        holder.ringsKey = ringsRenderKey
+                        upsertPlainSource(loadedStyle, SOURCE_RINGS, ringsGeoJson)
+                    }
+
+                    val visKey = Triple(showTerritory, showEvents, showHeatmap)
+                    if (forceRebind || holder.visibilityKey != visKey) {
+                        holder.visibilityKey = visKey
+                        applyVisibility(loadedStyle, showTerritory, showEvents, showHeatmap, clusterEnabled)
+                    }
+                }
+
+                val styleChanged = holder.styleId != style
+                val clusterChanged = holder.clusterEnabled != clusterEnabled
+
+                if (styleChanged) {
                     holder.styleId = style
-                    map.setStyle(Style.Builder().fromUri(style.styleUri)) {
-                        applyData()
+                    holder.clusterEnabled = clusterEnabled
+                    holder.region = region
+                    holder.resetToken = cameraResetToken
+                    holder.tilt3d = tilt3d
+                    map.setStyle(Style.Builder().fromUri(style.styleUri)) { loadedStyle ->
+                        syncAllLayers(loadedStyle, true)
                         map.animateCamera(
-                            CameraUpdateFactory.newLatLngZoom(LatLng(region.lat, region.lon), region.zoom),
+                            CameraUpdateFactory.newCameraPosition(
+                                CameraPosition.Builder()
+                                    .target(LatLng(region.lat, region.lon))
+                                    .zoom(region.zoom)
+                                    .tilt(targetTilt)
+                                    .bearing(0.0)
+                                    .build(),
+                            ),
+                            650,
                         )
                     }
                 } else {
-                    applyData()
-                    if (holder.region != region) {
+                    val loadedStyle = map.style
+                    if (loadedStyle != null) {
+                        if (clusterChanged) {
+                            holder.clusterEnabled = clusterEnabled
+                            recreateEventsSource(loadedStyle, eventsGeoJson, clusterEnabled)
+                            applyVisibility(loadedStyle, showTerritory, showEvents, showHeatmap, clusterEnabled)
+                        } else {
+                            syncAllLayers(loadedStyle, false)
+                        }
+                    }
+
+                    if (holder.region != region || holder.resetToken != cameraResetToken || holder.tilt3d != tilt3d) {
+                        val isOnlyTilt = holder.region == region && holder.resetToken == cameraResetToken
                         holder.region = region
-                        map.animateCamera(
-                            CameraUpdateFactory.newLatLngZoom(LatLng(region.lat, region.lon), region.zoom),
-                        )
+                        holder.resetToken = cameraResetToken
+                        holder.tilt3d = tilt3d
+                        val builder = if (isOnlyTilt) {
+                            CameraPosition.Builder(map.cameraPosition).tilt(targetTilt)
+                        } else {
+                            CameraPosition.Builder()
+                                .target(LatLng(region.lat, region.lon))
+                                .zoom(region.zoom)
+                                .tilt(targetTilt)
+                                .bearing(0.0)
+                        }
+                        map.animateCamera(CameraUpdateFactory.newCameraPosition(builder.build()), if (isOnlyTilt) 400 else 650)
                     }
                 }
+
                 if (!holder.clickAttached) {
                     holder.clickAttached = true
                     map.addOnMapClickListener { latLng ->
                         val screen = map.projection.toScreenLocation(latLng)
-                        val features = map.queryRenderedFeatures(screen, "events-circle", "territory-fill")
-                        val eventId = features.firstOrNull { it.hasProperty("eventId") }?.getStringProperty("eventId")
+                        // 1. Cluster tap → smooth zoom into cluster expansion level
+                        val clusterFeatures = map.queryRenderedFeatures(screen, LAYER_CLUSTER_CIRCLE)
+                        val clusterFeature = clusterFeatures.firstOrNull()
+                        if (clusterFeature != null) {
+                            val source = map.style?.getSourceAs<GeoJsonSource>(SOURCE_EVENTS)
+                            val expansion = source?.getClusterExpansionZoom(clusterFeature)?.toDouble()
+                                ?: (map.cameraPosition.zoom + 2.0)
+                            map.animateCamera(
+                                CameraUpdateFactory.newLatLngZoom(latLng, expansion.coerceAtMost(14.0)),
+                                450,
+                            )
+                            return@addOnMapClickListener true
+                        }
+                        // 2. Event marker tap
+                        val eventFeatures = map.queryRenderedFeatures(screen, LAYER_EVENTS_CIRCLE)
+                        val eventId = eventFeatures.firstOrNull { it.hasProperty("eventId") }?.getStringProperty("eventId")
                         if (eventId != null) {
                             holder.events.firstOrNull { it.id == eventId }?.let(holder.onEventClick)
-                            true
-                        } else {
-                            val name = features.firstOrNull { it.hasProperty("name") }?.getStringProperty("name")
-                            if (!name.isNullOrBlank()) holder.onTerritoryClick(name)
-                            name != null
+                            return@addOnMapClickListener true
                         }
+                        // 3. Territory polygon tap
+                        val terrFeatures = map.queryRenderedFeatures(screen, LAYER_TERRITORY_FILL)
+                        val name = terrFeatures.firstOrNull { it.hasProperty("name") }?.getStringProperty("name")
+                        if (!name.isNullOrBlank()) {
+                            holder.onTerritoryClick(name)
+                            return@addOnMapClickListener true
+                        }
+                        false
                     }
                 }
-                holder.events = events
-                holder.onEventClick = onEventClick
-                holder.onTerritoryClick = onTerritoryClick
             }
         },
     )
@@ -126,80 +233,271 @@ fun MapLibreView(
 
 private class MapHolder {
     var map: MapLibreMap? = null
+    var visible: Boolean = false
     var styleId: MapStyleId? = null
     var region: MapRegion? = null
+    var resetToken: Int = -1
+    var tilt3d: Boolean = false
+    var clusterEnabled: Boolean = true
+    var territoryKey: String? = null
+    var eventsKey: Int = Int.MIN_VALUE
+    var ringsKey: Int = Int.MIN_VALUE
+    var visibilityKey: Triple<Boolean, Boolean, Boolean>? = null
     var clickAttached: Boolean = false
     var events: List<MapEvent> = emptyList()
     var onEventClick: (MapEvent) -> Unit = {}
     var onTerritoryClick: (String) -> Unit = {}
-    var lastRenderKey: String? = null
 }
 
-private fun renderLayers(
-    map: MapLibreMap,
-    territoryGeoJson: String?,
-    events: List<MapEvent>,
-    showTerritory: Boolean,
-    showEvents: Boolean,
-    selectedEvent: MapEvent?,
-    rangeRingsKm: List<Int>,
-) {
-    val style = map.style ?: return
-    upsertSource(style, "territory", territoryGeoJson ?: emptyCollection())
-    upsertSource(style, "events", eventsToGeoJson(events))
-    upsertSource(style, "rings", ringsToGeoJson(selectedEvent, rangeRingsKm))
+private const val SOURCE_TERRITORY = "territory"
+private const val SOURCE_EVENTS = "events"
+private const val SOURCE_HEATMAP = "events-heat"
+private const val SOURCE_RINGS = "rings"
 
-    if (style.getLayer("territory-fill") == null) {
-        style.addLayer(
-            FillLayer("territory-fill", "territory").withProperties(
-                PropertyFactory.fillColor(Expression.toColor(Expression.get("fill"))),
-                PropertyFactory.fillOpacity(0.35f),
+private const val LAYER_TERRITORY_FILL = "territory-fill"
+private const val LAYER_TERRITORY_LINE = "territory-line"
+private const val LAYER_TERRITORY_DIFF = "territory-diff-outline"
+private const val LAYER_HEATMAP = "events-heatmap"
+private const val LAYER_EVENTS_HALO = "events-halo"
+private const val LAYER_EVENTS_CIRCLE = "events-circle"
+private const val LAYER_EVENTS_BADGE = "events-badge"
+private const val LAYER_CLUSTER_HALO = "clusters-halo"
+private const val LAYER_CLUSTER_CIRCLE = "clusters-circle"
+private const val LAYER_CLUSTER_COUNT = "clusters-count"
+private const val LAYER_RINGS_LINE = "rings-line"
+private const val LAYER_RINGS_LABEL = "rings-label"
+
+private fun ensureLayers(style: Style, clusterEnabled: Boolean) {
+    if (style.getSource(SOURCE_TERRITORY) == null) {
+        style.addSource(GeoJsonSource(SOURCE_TERRITORY, MapRepository.EMPTY_COLLECTION))
+    }
+    if (style.getSource(SOURCE_HEATMAP) == null) {
+        style.addSource(GeoJsonSource(SOURCE_HEATMAP, MapRepository.EMPTY_COLLECTION))
+    }
+    if (style.getSource(SOURCE_EVENTS) == null) {
+        val opts = GeoJsonOptions()
+            .withCluster(clusterEnabled)
+            .withClusterRadius(48)
+            .withClusterMaxZoom(9)
+        style.addSource(GeoJsonSource(SOURCE_EVENTS, MapRepository.EMPTY_COLLECTION, opts))
+    }
+    if (style.getSource(SOURCE_RINGS) == null) {
+        style.addSource(GeoJsonSource(SOURCE_RINGS, MapRepository.EMPTY_COLLECTION))
+    }
+
+    if (style.getLayer(LAYER_TERRITORY_FILL) != null) return
+
+    // 1. Territory polygons + luminous diff outline for newly changed areas
+    style.addLayer(
+        FillLayer(LAYER_TERRITORY_FILL, SOURCE_TERRITORY).withProperties(
+            PropertyFactory.fillColor(Expression.toColor(Expression.get("fill"))),
+            PropertyFactory.fillOpacity(
+                Expression.match(
+                    Expression.get("status"),
+                    Expression.literal(0.32f),
+                    Expression.stop("changed", 0.48f),
+                ),
             ),
-        )
-        style.addLayer(
-            LineLayer("territory-line", "territory").withProperties(
-                PropertyFactory.lineColor(Color.parseColor("#F4C15D")),
-                PropertyFactory.lineWidth(1.4f),
+        ),
+    )
+    style.addLayer(
+        LineLayer(LAYER_TERRITORY_LINE, SOURCE_TERRITORY).withProperties(
+            PropertyFactory.lineColor(Color.parseColor("#64748B")),
+            PropertyFactory.lineOpacity(0.75f),
+            PropertyFactory.lineWidth(1.1f),
+        ),
+    )
+    style.addLayer(
+        LineLayer(LAYER_TERRITORY_DIFF, SOURCE_TERRITORY)
+            .withFilter(Expression.eq(Expression.get("status"), Expression.literal("changed")))
+            .withProperties(
+                PropertyFactory.lineColor(Color.parseColor("#F59E0B")),
+                PropertyFactory.lineWidth(2.4f),
             ),
-        )
-        style.addLayer(
-            CircleLayer("events-circle", "events").withProperties(
+    )
+
+    // 2. Heatmap intensity layer
+    style.addLayer(
+        HeatmapLayer(LAYER_HEATMAP, SOURCE_HEATMAP).withProperties(
+            PropertyFactory.heatmapWeight(
+                Expression.coalesce(Expression.get("weight"), Expression.literal(0.5)),
+            ),
+            PropertyFactory.heatmapIntensity(
+                Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    Expression.stop(1, 0.8f),
+                    Expression.stop(8, 2.2f),
+                ),
+            ),
+            PropertyFactory.heatmapColor(
+                Expression.interpolate(
+                    Expression.linear(), Expression.heatmapDensity(),
+                    Expression.stop(0.0, Expression.rgba(56, 189, 248, 0.0)),
+                    Expression.stop(0.25, Expression.rgba(56, 189, 248, 0.45)),
+                    Expression.stop(0.55, Expression.rgba(245, 158, 11, 0.70)),
+                    Expression.stop(0.85, Expression.rgba(251, 113, 133, 0.86)),
+                    Expression.stop(1.0, Expression.rgba(255, 82, 82, 0.96)),
+                ),
+            ),
+            PropertyFactory.heatmapRadius(
+                Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    Expression.stop(1, 18f),
+                    Expression.stop(8, 36f),
+                ),
+            ),
+            PropertyFactory.heatmapOpacity(0.72f),
+            PropertyFactory.visibility(Property.NONE),
+        ),
+    )
+
+    // 3. Geodesic range rings + distance labels
+    style.addLayer(
+        LineLayer(LAYER_RINGS_LINE, SOURCE_RINGS)
+            .withFilter(Expression.has("label"))
+            .withProperties(
+                PropertyFactory.lineColor(Color.parseColor("#38BDF8")),
+                PropertyFactory.lineWidth(1.8f),
+                PropertyFactory.lineOpacity(0.9f),
+                PropertyFactory.lineDasharray(arrayOf(3f, 2f)),
+            ),
+    )
+    style.addLayer(
+        SymbolLayer(LAYER_RINGS_LABEL, SOURCE_RINGS)
+            .withFilter(Expression.has("ringLabel"))
+            .withProperties(
+                PropertyFactory.textField(Expression.get("ringLabel")),
+                PropertyFactory.textSize(10f),
+                PropertyFactory.textColor(Color.parseColor("#E0F2FE")),
+                PropertyFactory.textHaloColor(Color.parseColor("#060B16")),
+                PropertyFactory.textHaloWidth(1.4f),
+                PropertyFactory.textOffset(arrayOf(0f, -0.9f)),
+            ),
+    )
+
+    // 4. Native GPU cluster bubbles
+    style.addLayer(
+        CircleLayer(LAYER_CLUSTER_HALO, SOURCE_EVENTS)
+            .withFilter(Expression.has("point_count"))
+            .withProperties(
+                PropertyFactory.circleRadius(
+                    Expression.step(
+                        Expression.get("point_count"),
+                        Expression.literal(21f),
+                        Expression.stop(5, 25f),
+                        Expression.stop(15, 30f),
+                    ),
+                ),
+                PropertyFactory.circleColor(
+                    Expression.step(
+                        Expression.get("point_count"),
+                        Expression.literal("#38BDF8"),
+                        Expression.stop(5, "#F59E0B"),
+                        Expression.stop(15, "#FB7185"),
+                    ),
+                ),
+                PropertyFactory.circleOpacity(0.26f),
+            ),
+    )
+    style.addLayer(
+        CircleLayer(LAYER_CLUSTER_CIRCLE, SOURCE_EVENTS)
+            .withFilter(Expression.has("point_count"))
+            .withProperties(
+                PropertyFactory.circleRadius(
+                    Expression.step(
+                        Expression.get("point_count"),
+                        Expression.literal(15f),
+                        Expression.stop(5, 18f),
+                        Expression.stop(15, 22f),
+                    ),
+                ),
+                PropertyFactory.circleColor(
+                    Expression.step(
+                        Expression.get("point_count"),
+                        Expression.literal("#0284C7"),
+                        Expression.stop(5, "#D97706"),
+                        Expression.stop(15, "#E11D48"),
+                    ),
+                ),
+                PropertyFactory.circleStrokeColor(Color.WHITE),
+                PropertyFactory.circleStrokeWidth(1.8f),
+            ),
+    )
+    style.addLayer(
+        SymbolLayer(LAYER_CLUSTER_COUNT, SOURCE_EVENTS)
+            .withFilter(Expression.has("point_count"))
+            .withProperties(
+                PropertyFactory.textField(Expression.toString(Expression.get("point_count_abbreviated"))),
+                PropertyFactory.textSize(11f),
+                PropertyFactory.textColor(Color.WHITE),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            ),
+    )
+
+    // 5. Unclustered individual event markers + halo for fresh reports (<2h)
+    style.addLayer(
+        CircleLayer(LAYER_EVENTS_HALO, SOURCE_EVENTS)
+            .withFilter(
+                Expression.all(
+                    Expression.not(Expression.has("point_count")),
+                    Expression.eq(Expression.get("fresh"), Expression.literal(1)),
+                ),
+            )
+            .withProperties(
+                PropertyFactory.circleRadius(14f),
+                PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))),
+                PropertyFactory.circleOpacity(0.28f),
+            ),
+    )
+    style.addLayer(
+        CircleLayer(LAYER_EVENTS_CIRCLE, SOURCE_EVENTS)
+            .withFilter(Expression.not(Expression.has("point_count")))
+            .withProperties(
                 PropertyFactory.circleRadius(
                     Expression.interpolate(
                         Expression.linear(),
                         Expression.get("fresh"),
-                        Expression.stop(0, 6f),
-                        Expression.stop(1, 9f),
+                        Expression.stop(0, 6.5f),
+                        Expression.stop(1, 8.5f),
                     ),
                 ),
                 PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))),
                 PropertyFactory.circleStrokeColor(Color.WHITE),
-                PropertyFactory.circleStrokeWidth(1.2f),
+                PropertyFactory.circleStrokeWidth(1.5f),
             ),
-        )
-        style.addLayer(
-            SymbolLayer("events-count", "events").withProperties(
+    )
+    style.addLayer(
+        SymbolLayer(LAYER_EVENTS_BADGE, SOURCE_EVENTS)
+            .withFilter(Expression.not(Expression.has("point_count")))
+            .withProperties(
                 PropertyFactory.textField(Expression.get("badge")),
-                PropertyFactory.textSize(10f),
+                PropertyFactory.textSize(9.5f),
                 PropertyFactory.textColor(Color.WHITE),
-                PropertyFactory.textOffset(arrayOf(0f, 1.2f)),
+                PropertyFactory.textHaloColor(Color.parseColor("#060B16")),
+                PropertyFactory.textHaloWidth(1.2f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.45f)),
             ),
-        )
-        style.addLayer(
-            LineLayer("rings-line", "rings").withProperties(
-                PropertyFactory.lineColor(Color.parseColor("#80DEEA")),
-                PropertyFactory.lineWidth(1.6f),
-                PropertyFactory.lineDasharray(arrayOf(2f, 2f)),
-            ),
-        )
-    }
-    style.getLayer("territory-fill")?.setProperties(PropertyFactory.visibility(if (showTerritory) "visible" else "none"))
-    style.getLayer("territory-line")?.setProperties(PropertyFactory.visibility(if (showTerritory) "visible" else "none"))
-    style.getLayer("events-circle")?.setProperties(PropertyFactory.visibility(if (showEvents) "visible" else "none"))
-    style.getLayer("events-count")?.setProperties(PropertyFactory.visibility(if (showEvents) "visible" else "none"))
+    )
 }
 
-private fun upsertSource(style: Style, id: String, geojson: String) {
+private fun recreateEventsSource(style: Style, geojson: String, clusterEnabled: Boolean) {
+    val eventLayers = listOf(
+        LAYER_CLUSTER_HALO, LAYER_CLUSTER_CIRCLE, LAYER_CLUSTER_COUNT,
+        LAYER_EVENTS_HALO, LAYER_EVENTS_CIRCLE, LAYER_EVENTS_BADGE,
+    )
+    val savedLayers = eventLayers.mapNotNull { style.getLayer(it) }
+    savedLayers.forEach { style.removeLayer(it) }
+    style.removeSource(SOURCE_EVENTS)
+    val opts = GeoJsonOptions()
+        .withCluster(clusterEnabled)
+        .withClusterRadius(48)
+        .withClusterMaxZoom(9)
+    style.addSource(GeoJsonSource(SOURCE_EVENTS, geojson, opts))
+    savedLayers.forEach { style.addLayer(it) }
+}
+
+private fun upsertPlainSource(style: Style, id: String, geojson: String) {
     val existing = style.getSourceAs<GeoJsonSource>(id)
     if (existing == null) {
         style.addSource(GeoJsonSource(id, geojson))
@@ -208,60 +506,39 @@ private fun upsertSource(style: Style, id: String, geojson: String) {
     }
 }
 
-private fun eventsToGeoJson(events: List<MapEvent>): String {
-    val now = System.currentTimeMillis()
-    val features = JSONArray()
-    events.forEach { event ->
-        val fresh = if ((event.publishedAtMillis ?: 0L) > now - 2 * 60 * 60 * 1000L) 1 else 0
-        features.put(
-            JSONObject()
-                .put("type", "Feature")
-                .put(
-                    "properties",
-                    JSONObject()
-                        .put("eventId", event.id)
-                        .put("name", event.title)
-                        .put("badge", if (event.corroborationCount > 1) "✓${event.corroborationCount}" else "")
-                        .put("fresh", fresh)
-                        .put("color", colorFor(event)),
-                )
-                .put(
-                    "geometry",
-                    JSONObject()
-                        .put("type", "Point")
-                        .put("coordinates", JSONArray().put(event.lon).put(event.lat)),
-                ),
-        )
+private fun upsertEventsSource(style: Style, geojson: String, clusterEnabled: Boolean) {
+    val existing = style.getSourceAs<GeoJsonSource>(SOURCE_EVENTS)
+    if (existing == null) {
+        val opts = GeoJsonOptions()
+            .withCluster(clusterEnabled)
+            .withClusterRadius(48)
+            .withClusterMaxZoom(9)
+        style.addSource(GeoJsonSource(SOURCE_EVENTS, geojson, opts))
+    } else {
+        existing.setGeoJson(geojson)
     }
-    return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
 }
 
-private fun ringsToGeoJson(event: MapEvent?, rings: List<Int>): String {
-    if (event == null || rings.isEmpty()) return emptyCollection()
-    val features = JSONArray()
-    rings.forEach { km ->
-        val coords = JSONArray()
-        Geodesic.circlePolygon(event.lat, event.lon, km.toDouble()).forEach { (lat, lon) ->
-            coords.put(JSONArray().put(lon).put(lat))
-        }
-        features.put(
-            JSONObject()
-                .put("type", "Feature")
-                .put("properties", JSONObject().put("km", km))
-                .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)),
-        )
-    }
-    return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
-}
+private fun applyVisibility(
+    style: Style,
+    showTerritory: Boolean,
+    showEvents: Boolean,
+    showHeatmap: Boolean,
+    clusterEnabled: Boolean,
+) {
+    val terrVis = if (showTerritory) Property.VISIBLE else Property.NONE
+    val evVis = if (showEvents) Property.VISIBLE else Property.NONE
+    val clVis = if (showEvents && clusterEnabled) Property.VISIBLE else Property.NONE
+    val heatVis = if (showHeatmap) Property.VISIBLE else Property.NONE
 
-private fun colorFor(event: MapEvent): String = when (event.type.name) {
-    "AIRSTRIKE" -> "#FF5252"
-    "SHELLING" -> "#FF8A65"
-    "FRONTLINE" -> "#FFD54F"
-    "MARITIME" -> "#4FC3F7"
-    "DIPLOMACY" -> "#81C784"
-    "HUMANITARIAN" -> "#CE93D8"
-    else -> "#90CAF9"
+    style.getLayer(LAYER_TERRITORY_FILL)?.setProperties(PropertyFactory.visibility(terrVis))
+    style.getLayer(LAYER_TERRITORY_LINE)?.setProperties(PropertyFactory.visibility(terrVis))
+    style.getLayer(LAYER_TERRITORY_DIFF)?.setProperties(PropertyFactory.visibility(terrVis))
+    style.getLayer(LAYER_HEATMAP)?.setProperties(PropertyFactory.visibility(heatVis))
+    style.getLayer(LAYER_CLUSTER_HALO)?.setProperties(PropertyFactory.visibility(clVis))
+    style.getLayer(LAYER_CLUSTER_CIRCLE)?.setProperties(PropertyFactory.visibility(clVis))
+    style.getLayer(LAYER_CLUSTER_COUNT)?.setProperties(PropertyFactory.visibility(clVis))
+    style.getLayer(LAYER_EVENTS_HALO)?.setProperties(PropertyFactory.visibility(evVis))
+    style.getLayer(LAYER_EVENTS_CIRCLE)?.setProperties(PropertyFactory.visibility(evVis))
+    style.getLayer(LAYER_EVENTS_BADGE)?.setProperties(PropertyFactory.visibility(evVis))
 }
-
-private fun emptyCollection() = """{"type":"FeatureCollection","features":[]}"""

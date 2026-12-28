@@ -3,21 +3,28 @@ package nl.newsfeed.app.ui.map
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nl.newsfeed.app.data.NewsRepository
-import nl.newsfeed.app.db.TerritorySnapshotEntity
+import nl.newsfeed.app.db.TerritorySnapshotMeta
 import nl.newsfeed.app.intel.ActivityRadar
 import nl.newsfeed.app.intel.RegionActivity
+import nl.newsfeed.app.map.EventType
+import nl.newsfeed.app.map.Gazetteer
 import nl.newsfeed.app.map.MapEvent
 import nl.newsfeed.app.map.MapRegion
 import nl.newsfeed.app.map.MapRepository
@@ -29,22 +36,39 @@ data class MapUiState(
     val territory: TerritoryState? = null,
     val events: List<MapEvent> = emptyList(),
     val visibleEvents: List<MapEvent> = emptyList(),
-    val snapshots: List<TerritorySnapshotEntity> = emptyList(),
+    val eventsGeoJson: String = MapRepository.EMPTY_COLLECTION,
+    val eventsRenderKey: Int = 0,
+    val ringsGeoJson: String = MapRepository.EMPTY_COLLECTION,
+    val ringsRenderKey: Int = 0,
+    val snapshots: List<TerritorySnapshotMeta> = emptyList(),
     val style: MapStyleId = MapStyleId.TACTICAL_DARK,
     val region: MapRegion = MapRegion.UKRAINE,
     val showTerritory: Boolean = true,
     val showEvents: Boolean = true,
+    val showHeatmap: Boolean = false,
+    val clusterEnabled: Boolean = true,
+    val tilt3d: Boolean = false,
     val showTimeline: Boolean = false,
+    val isPlayingTimeline: Boolean = false,
     val autoRefresh: Boolean = true,
     val newOnly: Boolean = false,
+    val selectedEventTypes: Set<EventType> = emptySet(),
+    val layersOpen: Boolean = false,
     val timelineIndex: Int = 0,
     val selectedEvent: MapEvent? = null,
+    val translatedSelectedEvent: MapEvent? = null,
     val selectedTerritoryName: String? = null,
     val rangeRingsKm: List<Int> = emptyList(),
     val radar: List<RegionActivity> = emptyList(),
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val lastVisitAt: Long? = null,
+    val cameraResetToken: Int = 0,
+)
+
+private data class BaseMapIntel(
+    val events: List<MapEvent> = emptyList(),
+    val radar: List<RegionActivity> = emptyList(),
 )
 
 @OptIn(FlowPreview::class)
@@ -57,129 +81,341 @@ class MapViewModel(
     private val region = MutableStateFlow(MapRegion.UKRAINE)
     private val showTerritory = MutableStateFlow(true)
     private val showEvents = MutableStateFlow(true)
+    private val showHeatmap = MutableStateFlow(false)
+    private val clusterEnabled = MutableStateFlow(true)
+    private val tilt3d = MutableStateFlow(false)
     private val showTimeline = MutableStateFlow(false)
+    private val isPlayingTimeline = MutableStateFlow(false)
     private val autoRefresh = MutableStateFlow(true)
     private val newOnly = MutableStateFlow(false)
+    private val selectedEventTypes = MutableStateFlow<Set<EventType>>(emptySet())
+    private val layersOpen = MutableStateFlow(false)
     private val timelineIndex = MutableStateFlow(0)
     private val selectedEvent = MutableStateFlow<MapEvent?>(null)
+    private val translatedSelectedEvent = MutableStateFlow<MapEvent?>(null)
     private val selectedTerritoryName = MutableStateFlow<String?>(null)
     private val rangeRingsKm = MutableStateFlow<List<Int>>(emptyList())
     private val territory = MutableStateFlow<TerritoryState?>(null)
     private val loading = MutableStateFlow(true)
     private val refreshing = MutableStateFlow(false)
     private val lastVisitAt = MutableStateFlow<Long?>(null)
+    private val cameraResetToken = MutableStateFlow(0)
+    private val mapVisible = MutableStateFlow(false)
+
+    private var scrubJob: Job? = null
+    private var playbackJob: Job? = null
+    private var translateJob: Job? = null
+    private var initializedData = false
+
+    private val baseIntel: StateFlow<BaseMapIntel> = combine(
+        newsRepository.observeAllArticles().debounce(220).distinctUntilChanged(),
+        lastVisitAt,
+    ) { articles, visit ->
+        if (articles.isEmpty()) return@combine BaseMapIntel()
+        val places = articles.map {
+            Gazetteer.locate("${it.originalTitle} ${it.originalSummary} ${it.title}")
+        }
+        BaseMapIntel(
+            events = mapRepository.eventsFromArticles(articles, visit, precomputedPlaces = places),
+            radar = ActivityRadar.compute(articles, precomputedPlaces = places),
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BaseMapIntel())
+
+    private val filteredEventsFlow = combine(
+        baseIntel,
+        newOnly,
+        selectedEventTypes,
+    ) { intel, freshOnly, types ->
+        val filtered = intel.events.filter { event ->
+            (!freshOnly || event.isNewSinceVisit) && (types.isEmpty() || event.type in types)
+        }
+        val geoJson = MapRepository.buildEventsGeoJson(filtered)
+        Triple(filtered, geoJson, geoJson.hashCode())
+    }.flowOn(Dispatchers.Default)
+
+    private val ringsFlow = combine(
+        selectedEvent,
+        rangeRingsKm,
+    ) { event, rings ->
+        val geoJson = MapRepository.buildRingsGeoJson(event, rings)
+        geoJson to geoJson.hashCode()
+    }.flowOn(Dispatchers.Default)
 
     val state: StateFlow<MapUiState> = combine(
         combine(
             territory,
-            newsRepository.observeAllArticles().debounce(180),
-            mapRepository.observeSnapshots(),
+            baseIntel,
+            filteredEventsFlow,
+            mapRepository.observeSnapshotMetadata(),
             lastVisitAt,
-        ) { terr, articles, snaps, visit ->
-            Quad(terr, articles, snaps, visit)
+        ) { terr, intel, filteredTriple, snaps, visit ->
+            DataBundle(terr, intel, filteredTriple.first, filteredTriple.second, filteredTriple.third, snaps, visit)
         },
-        combine(style, region, showTerritory, showEvents) { s, r, t, e -> StyleBits(s, r, t, e) },
-        combine(showTimeline, autoRefresh, newOnly, timelineIndex) { tl, ar, no, idx -> TimeBits(tl, ar, no, idx) },
-        combine(selectedEvent, selectedTerritoryName, rangeRingsKm, loading, refreshing) { ev, name, rings, load, refresh ->
-            SelectBits(ev, name, rings, load, refresh)
+        combine(style, region, showTerritory, showEvents, showHeatmap) { s, r, t, e, h ->
+            LayerBits(s, r, t, e, h)
         },
-    ) { quad, styles, time, select ->
-        val events = mapRepository.eventsFromArticles(quad.articles, quad.visit)
-        val visible = if (time.newOnly) events.filter { it.isNewSinceVisit } else events
+        combine(clusterEnabled, tilt3d, showTimeline, isPlayingTimeline, autoRefresh) { cl, tilt, tl, play, auto ->
+            ModeBits(cl, tilt, tl, play, auto)
+        },
+        combine(newOnly, selectedEventTypes, layersOpen, timelineIndex, cameraResetToken) { no, types, lo, idx, reset ->
+            FilterBits(no, types, lo, idx, reset)
+        },
+        combine(selectedEvent, translatedSelectedEvent, selectedTerritoryName, ringsFlow, loading) { ev, tr, tName, rings, load ->
+            SelectBits(ev, tr, tName, rings.first, rings.second, load)
+        },
+    ) { data, layers, modes, filters, select ->
         MapUiState(
-            territory = quad.territory,
-            events = events,
-            visibleEvents = visible,
-            snapshots = quad.snapshots,
-            style = styles.style,
-            region = styles.region,
-            showTerritory = styles.territory,
-            showEvents = styles.events,
-            showTimeline = time.timeline,
-            autoRefresh = time.auto,
-            newOnly = time.newOnly,
-            timelineIndex = time.index.coerceIn(0, (quad.snapshots.size - 1).coerceAtLeast(0)),
-            selectedEvent = select.event,
-            selectedTerritoryName = select.territoryName,
-            rangeRingsKm = select.rings,
-            radar = ActivityRadar.compute(quad.articles),
+            territory = data.territory,
+            events = data.intel.events,
+            visibleEvents = data.visibleEvents,
+            eventsGeoJson = data.eventsGeoJson,
+            eventsRenderKey = data.eventsRenderKey,
+            ringsGeoJson = select.ringsGeoJson,
+            ringsRenderKey = select.ringsRenderKey,
+            snapshots = data.snapshots,
+            style = layers.style,
+            region = layers.region,
+            showTerritory = layers.showTerritory,
+            showEvents = layers.showEvents,
+            showHeatmap = layers.showHeatmap,
+            clusterEnabled = modes.clusterEnabled,
+            tilt3d = modes.tilt3d,
+            showTimeline = modes.showTimeline,
+            isPlayingTimeline = modes.isPlayingTimeline,
+            autoRefresh = modes.autoRefresh,
+            newOnly = filters.newOnly,
+            selectedEventTypes = filters.selectedTypes,
+            layersOpen = filters.layersOpen,
+            timelineIndex = filters.timelineIndex.coerceIn(0, (data.snapshots.size - 1).coerceAtLeast(0)),
+            selectedEvent = select.selectedEvent,
+            translatedSelectedEvent = select.translatedEvent,
+            selectedTerritoryName = select.selectedTerritoryName,
+            rangeRingsKm = rangeRingsKm.value,
+            radar = data.intel.radar,
             loading = select.loading,
-            refreshing = select.refreshing,
-            lastVisitAt = quad.visit,
+            refreshing = refreshing.value,
+            lastVisitAt = data.visit,
+            cameraResetToken = filters.cameraResetToken,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MapUiState())
 
     init {
+        // Lifecycle-aware auto-refresh: only runs while Map tab is actively visible.
         viewModelScope.launch {
-            lastVisitAt.value = newsRepository.lastVisitAt()
-            territory.value = mapRepository.loadBaseline()
-            loading.value = false
-            refresh()
-            newsRepository.markVisit(territory.value?.snapshotId)
             while (true) {
                 delay(5 * 60 * 1000L)
-                if (autoRefresh.value) refresh()
+                if (mapVisible.value && autoRefresh.value) {
+                    refresh()
+                }
             }
         }
     }
 
-    fun setStyle(value: MapStyleId) { style.value = value }
-    fun setRegion(value: MapRegion) { region.value = value }
-    fun toggleTerritory() { showTerritory.value = !showTerritory.value }
-    fun toggleEvents() { showEvents.value = !showEvents.value }
-    fun toggleTimeline() { showTimeline.value = !showTimeline.value }
-    fun toggleAutoRefresh() { autoRefresh.value = !autoRefresh.value }
-    fun toggleNewOnly() { newOnly.value = !newOnly.value }
-    fun selectEvent(event: MapEvent?) {
-        selectedEvent.value = event
-        selectedTerritoryName.value = null
-        if (event == null) rangeRingsKm.value = emptyList()
+    fun setMapVisible(visible: Boolean) {
+        mapVisible.value = visible
+        if (visible && !initializedData) {
+            initializedData = true
+            viewModelScope.launch {
+                lastVisitAt.value = newsRepository.lastVisitAt()
+                territory.value = mapRepository.loadBaseline()
+                loading.value = false
+                refresh()
+                newsRepository.markVisit(territory.value?.snapshotId)
+            }
+        }
+        if (!visible) {
+            stopTimelinePlayback()
+        }
     }
+
+    fun setStyle(value: MapStyleId) { style.value = value }
+    fun setRegion(value: MapRegion) {
+        region.value = value
+        cameraResetToken.update { it + 1 }
+    }
+
+    fun jumpToRegionId(regionId: String) {
+        val target = when (regionId) {
+            "ukraine" -> MapRegion.UKRAINE
+            "mideast" -> MapRegion.MIDDLE_EAST
+            "redsea" -> MapRegion.RED_SEA
+            "nl" -> MapRegion.NETHERLANDS
+            else -> MapRegion.WORLD
+        }
+        setRegion(target)
+    }
+
+    fun resetCamera() { cameraResetToken.update { it + 1 } }
+    fun toggleTerritory() { showTerritory.update { !it } }
+    fun toggleEvents() { showEvents.update { !it } }
+    fun toggleHeatmap() { showHeatmap.update { !it } }
+    fun toggleClustering() { clusterEnabled.update { !it } }
+    fun toggleTilt3d() { tilt3d.update { !it } }
+    fun toggleTimeline() {
+        val next = !showTimeline.value
+        showTimeline.value = next
+        if (!next) stopTimelinePlayback()
+    }
+    fun toggleAutoRefresh() { autoRefresh.update { !it } }
+    fun toggleNewOnly() { newOnly.update { !it } }
+    fun toggleLayersSheet() { layersOpen.update { !it } }
+
+    fun toggleEventType(type: EventType?) {
+        if (type == null) {
+            selectedEventTypes.value = emptySet()
+        } else {
+            selectedEventTypes.update { current ->
+                if (type in current) current - type else current + type
+            }
+        }
+    }
+
+    fun selectEvent(event: MapEvent?) {
+        translateJob?.cancel()
+        selectedEvent.value = event
+        translatedSelectedEvent.value = null
+        selectedTerritoryName.value = null
+        if (event == null) {
+            rangeRingsKm.value = emptyList()
+            return
+        }
+        // Launch guarded translation so fast event switching can never show stale text.
+        translateJob = viewModelScope.launch {
+            try {
+                val (title, t1) = translator.translateToDutch(event.originalTitle, null)
+                val (summary, t2) = translator.translateToDutch(event.originalSummary, null)
+                if (selectedEvent.value?.id == event.id) {
+                    translatedSelectedEvent.value = event.copy(
+                        title = title,
+                        summary = summary,
+                        translated = t1 || t2 || event.translated,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun selectTerritory(name: String?) {
+        translateJob?.cancel()
         selectedTerritoryName.value = name
         selectedEvent.value = null
+        translatedSelectedEvent.value = null
     }
+
     fun toggleRangeRing(km: Int) {
-        rangeRingsKm.value = if (km in rangeRingsKm.value) rangeRingsKm.value - km else rangeRingsKm.value + km
+        rangeRingsKm.update { current ->
+            if (km in current) current - km else current + km
+        }
     }
 
     fun scrubTimeline(index: Int) {
-        timelineIndex.value = index
-        val snapshot = state.value.snapshots.getOrNull(index) ?: return
-        viewModelScope.launch {
+        val snaps = state.value.snapshots
+        if (snaps.isEmpty()) return
+        val clamped = index.coerceIn(0, snaps.lastIndex)
+        timelineIndex.value = clamped
+        val snapshot = snaps.getOrNull(clamped) ?: return
+        scrubJob?.cancel()
+        scrubJob = viewModelScope.launch {
+            delay(80)
             mapRepository.snapshotAt(snapshot.snapshotId)?.let { territory.value = it }
         }
+    }
+
+    fun toggleTimelinePlayback() {
+        if (isPlayingTimeline.value) {
+            stopTimelinePlayback()
+            return
+        }
+        val snaps = state.value.snapshots
+        if (snaps.size < 2) return
+        isPlayingTimeline.value = true
+        playbackJob?.cancel()
+        playbackJob = viewModelScope.launch {
+            try {
+                var idx = timelineIndex.value
+                while (isPlayingTimeline.value) {
+                    idx = if (idx <= 0) snaps.lastIndex else idx - 1
+                    timelineIndex.value = idx
+                    val meta = snaps.getOrNull(idx)
+                    if (meta != null) {
+                        mapRepository.snapshotAt(meta.snapshotId)?.let { territory.value = it }
+                    }
+                    delay(1_200L)
+                }
+            } finally {
+                isPlayingTimeline.value = false
+            }
+        }
+    }
+
+    private fun stopTimelinePlayback() {
+        playbackJob?.cancel()
+        playbackJob = null
+        isPlayingTimeline.value = false
     }
 
     fun refresh() {
         viewModelScope.launch {
             refreshing.value = true
-            territory.value = mapRepository.refreshTerritory()
-            refreshing.value = false
+            try {
+                territory.value = mapRepository.refreshTerritory()
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                refreshing.value = false
+            }
         }
     }
 
-    suspend fun translateEvent(event: MapEvent): MapEvent {
-        val (title, t1) = translator.translateToDutch(event.originalTitle, null)
-        val (summary, t2) = translator.translateToDutch(event.originalSummary, null)
-        return event.copy(title = title, summary = summary, translated = t1 || t2 || event.translated)
+    override fun onCleared() {
+        super.onCleared()
+        scrubJob?.cancel()
+        playbackJob?.cancel()
+        translateJob?.cancel()
     }
 
-    private data class Quad(
+    private data class DataBundle(
         val territory: TerritoryState?,
-        val articles: List<nl.newsfeed.app.data.NewsArticle>,
-        val snapshots: List<TerritorySnapshotEntity>,
+        val intel: BaseMapIntel,
+        val visibleEvents: List<MapEvent>,
+        val eventsGeoJson: String,
+        val eventsRenderKey: Int,
+        val snapshots: List<TerritorySnapshotMeta>,
         val visit: Long?,
     )
-    private data class StyleBits(val style: MapStyleId, val region: MapRegion, val territory: Boolean, val events: Boolean)
-    private data class TimeBits(val timeline: Boolean, val auto: Boolean, val newOnly: Boolean, val index: Int)
+    private data class LayerBits(
+        val style: MapStyleId,
+        val region: MapRegion,
+        val showTerritory: Boolean,
+        val showEvents: Boolean,
+        val showHeatmap: Boolean,
+    )
+    private data class ModeBits(
+        val clusterEnabled: Boolean,
+        val tilt3d: Boolean,
+        val showTimeline: Boolean,
+        val isPlayingTimeline: Boolean,
+        val autoRefresh: Boolean,
+    )
+    private data class FilterBits(
+        val newOnly: Boolean,
+        val selectedTypes: Set<EventType>,
+        val layersOpen: Boolean,
+        val timelineIndex: Int,
+        val cameraResetToken: Int,
+    )
     private data class SelectBits(
-        val event: MapEvent?,
-        val territoryName: String?,
-        val rings: List<Int>,
+        val selectedEvent: MapEvent?,
+        val translatedEvent: MapEvent?,
+        val selectedTerritoryName: String?,
+        val ringsGeoJson: String,
+        val ringsRenderKey: Int,
         val loading: Boolean,
-        val refreshing: Boolean,
     )
 
     companion object {

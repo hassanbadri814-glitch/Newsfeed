@@ -1,70 +1,70 @@
 package nl.newsfeed.app.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 
-private val Ink = Color(0xFF1A1714)
-private val Paper = Color(0xFFF6F1E8)
-private val Rule = Color(0xFF8C2F2F)
-private val Gold = Color(0xFFB0893E)
+val ObsidianBg = Color(0xFF060B16)
+val ObsidianSurface = Color(0xFF0E172A)
+val ObsidianSurfaceAlt = Color(0xFF16223A)
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF1F2A37),
-    onPrimary = Color.White,
-    secondary = Rule,
-    onSecondary = Color.White,
-    tertiary = Gold,
-    background = Paper,
-    onBackground = Ink,
-    surface = Color(0xFFFFFBF5),
-    onSurface = Ink,
-    surfaceVariant = Color(0xFFE9E0D2),
-    onSurfaceVariant = Color(0xFF5B534A),
-    outline = Color(0xFFD3C7B6),
-)
+val LightBg = Color(0xFFF3F7FC)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceAlt = Color(0xFFE6EEF7)
+
+val SignalCyan = Color(0xFF38BDF8)
+val SignalCyanDeep = Color(0xFF0284C7)
+val SignalAmber = Color(0xFFF59E0B)
+val SignalEmerald = Color(0xFF34D399)
+val SignalRose = Color(0xFFFB7185)
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFE8D7B8),
-    onPrimary = Color(0xFF1A1714),
-    secondary = Color(0xFFE08A7A),
-    onSecondary = Color(0xFF1A1714),
-    tertiary = Color(0xFFE0C07A),
-    background = Color(0xFF12100E),
-    onBackground = Color(0xFFF3EBDD),
-    surface = Color(0xFF1B1815),
-    onSurface = Color(0xFFF3EBDD),
-    surfaceVariant = Color(0xFF2A2520),
-    onSurfaceVariant = Color(0xFFCDBFAE),
-    outline = Color(0xFF4A433B),
+    primary = SignalCyan,
+    onPrimary = Color(0xFF04111D),
+    secondary = SignalAmber,
+    onSecondary = Color(0xFF1A1102),
+    tertiary = SignalEmerald,
+    onTertiary = Color(0xFF041B12),
+    error = SignalRose,
+    onError = Color(0xFF1E050A),
+    background = ObsidianBg,
+    onBackground = Color(0xFFF1F5F9),
+    surface = ObsidianSurface,
+    onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = ObsidianSurfaceAlt,
+    onSurfaceVariant = Color(0xFF94A3B8),
+    outline = Color(0xFF283754),
+)
+
+private val LightColors = lightColorScheme(
+    primary = SignalCyanDeep,
+    onPrimary = Color.White,
+    secondary = Color(0xFFD97706),
+    onSecondary = Color.White,
+    tertiary = Color(0xFF059669),
+    onTertiary = Color.White,
+    error = Color(0xFFE11D48),
+    onError = Color.White,
+    background = LightBg,
+    onBackground = Color(0xFF0F172A),
+    surface = LightSurface,
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = LightSurfaceAlt,
+    onSurfaceVariant = Color(0xFF475569),
+    outline = Color(0xFFCBD5E1),
 )
 
 @Composable
 fun NewsfeedTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val colors = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkColors
-        else -> LightColors
-    }
+    val colors = if (darkTheme) DarkColors else LightColors
     MaterialTheme(
-        colorScheme = colors.copy(
-            background = Color.Transparent,
-            surface = colors.surface.copy(alpha = 0.72f),
-        ),
+        colorScheme = colors,
         typography = NewsTypography,
         content = content,
     )

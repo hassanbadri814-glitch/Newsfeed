@@ -38,6 +38,7 @@ class RssClient(
         var lastError = "Onbekende fout"
         var lastCode: Int? = null
 
+        var stopRetrying = false
         for ((index, agent) in agents.withIndex()) {
             try {
                 val requestBuilder = Request.Builder()
@@ -64,14 +65,16 @@ class RssClient(
                     if (!response.isSuccessful) {
                         lastError = "HTTP ${response.code}"
                         // Only retry with alternate User-Agent on bot-blocking status codes.
-                        if (index == 0 && response.code !in RETRY_UA_CODES) break
+                        if (index == 0 && response.code !in RETRY_UA_CODES) {
+                            stopRetrying = true
+                        }
                         return@use
                     }
                     val body = response.body?.readTextLimited(MAX_FEED_BYTES).orEmpty()
                     if (!looksLikeFeed(body)) {
                         lastError = "Geen geldige feed"
-                        if (index == 0) return@use
-                        break
+                        if (index != 0) stopRetrying = true
+                        return@use
                     }
                     val parsed = FeedParser.parse(body)
                     feedCacheDao.upsert(
@@ -91,6 +94,7 @@ class RssClient(
                         httpCode = response.code,
                     )
                 }
+                if (stopRetrying) break
             } catch (e: CancellationException) {
                 throw e
             } catch (error: Exception) {

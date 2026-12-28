@@ -20,11 +20,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import nl.newsfeed.app.data.ArticleDeduplicator
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.data.NewsCategory
 import nl.newsfeed.app.data.NewsRepository
+import nl.newsfeed.app.data.NewsRouter
 import nl.newsfeed.app.data.SearchFilter
 import nl.newsfeed.app.data.SourceHealth
+import nl.newsfeed.app.data.SportSubTopic
 import nl.newsfeed.app.data.StoryCluster
 import nl.newsfeed.app.intel.ActivityRadar
 import nl.newsfeed.app.intel.BriefingBuilder
@@ -53,6 +56,8 @@ data class NewsUiState(
     val failedSources: List<String> = emptyList(),
     val originalOverrides: Set<String> = emptySet(),
     val articlesByCategory: Map<NewsCategory, List<NewsArticle>> = emptyMap(),
+    val sportSubTopic: SportSubTopic = SportSubTopic.ALL,
+    val sportCounts: Map<SportSubTopic, Int> = emptyMap(),
     val clusters: List<StoryCluster> = emptyList(),
     val radar: List<RegionActivity> = emptyList(),
     val briefing: List<BriefingSection> = emptyList(),
@@ -65,6 +70,7 @@ data class NewsUiState(
 
 private data class IntelSnapshot(
     val byCategory: Map<NewsCategory, List<NewsArticle>> = emptyMap(),
+    val sportCounts: Map<SportSubTopic, Int> = emptyMap(),
     val annotatedById: Map<String, NewsArticle> = emptyMap(),
     val clusters: List<StoryCluster> = emptyList(),
     val radar: List<RegionActivity> = emptyList(),
@@ -89,10 +95,10 @@ class NewsViewModel(
     private val originalOverrides = MutableStateFlow<Set<String>>(emptySet())
     private val briefingOpen = MutableStateFlow(false)
     private val newOnly = MutableStateFlow(false)
+    private val sportSubTopic = MutableStateFlow(SportSubTopic.ALL)
     private val tab = MutableStateFlow(AppTab.NEWS)
     private val lastVisitAt = MutableStateFlow<Long?>(null)
 
-    /** Exposed separately so 300-450ms translation progress ticks never recompose the entire news feed. */
     val translatorState: StateFlow<TranslatorState> = translator.state
     val translationCacheCount: StateFlow<Int> = repository.observeTranslationCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
@@ -112,14 +118,59 @@ class NewsViewModel(
     }.debounce(160).distinctUntilChanged().flowOn(Dispatchers.Default)
 
     /**
-     * Heavy clustering, radar, and briefing run ONLY when underlying article lists change —
-     * never on keystrokes, tab switches, dialog toggles, or source health updates.
+     * Applies live NewsRouter re-routing across ALL cached DB rows as well, so even
+     * previously cached darts/football articles disappear from "Nederlands nieuws" immediately.
      */
     private val intelSnapshot: StateFlow<IntelSnapshot> = allCategoryArticles
-        .map { byCategory ->
+        .map { rawByCategory ->
+            val reroutedDutch = ArrayList<NewsArticle>()
+            val reroutedWar = ArrayList<NewsArticle>()
+            val reroutedMe = ArrayList<NewsArticle>()
+            val reroutedSport = ArrayList<NewsArticle>(rawByCategory[NewsCategory.SPORT].orEmpty())
+
+            rawByCategory[NewsCategory.DUTCH].orEmpty().forEach { article ->
+                val target = NewsRouter.routeCategory(NewsCategory.DUTCH, article.originalTitle, article.originalSummary)
+                if (target == NewsCategory.SPORT) {
+                    reroutedSport += article.copy(category = NewsCategory.SPORT)
+                } else {
+                    reroutedDutch += article
+                }
+            }
+            rawByCategory[NewsCategory.WAR].orEmpty().forEach { article ->
+                val target = NewsRouter.routeCategory(NewsCategory.WAR, article.originalTitle, article.originalSummary)
+                if (target == NewsCategory.SPORT) {
+                    reroutedSport += article.copy(category = NewsCategory.SPORT)
+                } else {
+                    reroutedWar += article
+                }
+            }
+            rawByCategory[NewsCategory.MIDDLE_EAST].orEmpty().forEach { article ->
+                val target = NewsRouter.routeCategory(NewsCategory.MIDDLE_EAST, article.originalTitle, article.originalSummary)
+                if (target == NewsCategory.SPORT) {
+                    reroutedSport += article.copy(category = NewsCategory.SPORT)
+                } else {
+                    reroutedMe += article
+                }
+            }
+
+            val cleanSport = ArticleDeduplicator.sortNewestFirst(ArticleDeduplicator.deduplicate(reroutedSport))
+            val byCategory = mapOf(
+                NewsCategory.DUTCH to reroutedDutch,
+                NewsCategory.WAR to reroutedWar,
+                NewsCategory.MIDDLE_EAST to reroutedMe,
+                NewsCategory.SPORT to cleanSport,
+            )
+
+            val counts = HashMap<SportSubTopic, Int>(SportSubTopic.entries.size)
+            counts[SportSubTopic.ALL] = cleanSport.size
+            cleanSport.forEach { a ->
+                val st = NewsRouter.detectSportSubTopic(a.originalTitle, a.originalSummary)
+                counts[st] = (counts[st] ?: 0) + 1
+            }
+
             val allArticles = byCategory.values.flatten()
             if (allArticles.isEmpty()) {
-                return@map IntelSnapshot(byCategory = byCategory)
+                return@map IntelSnapshot(byCategory = byCategory, sportCounts = counts)
             }
             val places = allArticles.map {
                 Gazetteer.locate("${it.originalTitle} ${it.originalSummary}")
@@ -130,6 +181,7 @@ class NewsViewModel(
             val briefing = BriefingBuilder.build(clusters)
             IntelSnapshot(
                 byCategory = byCategory,
+                sportCounts = counts,
                 annotatedById = annotatedById,
                 clusters = clusters,
                 radar = radar,
@@ -156,8 +208,8 @@ class NewsViewModel(
         combine(repository.observeBookmarks(), repository.observeSourceHealth()) { saved, health ->
             Extra(saved, health)
         },
-        combine(briefingOpen, newOnly, tab, lastVisitAt) { briefing, fresh, currentTab, visit ->
-            UiBits(briefing, fresh, currentTab, visit)
+        combine(briefingOpen, newOnly, sportSubTopic, tab, lastVisitAt) { briefing, fresh, subTopic, currentTab, visit ->
+            UiBits(briefing, fresh, subTopic, currentTab, visit)
         },
     ) { core, flags, load, extra, ui ->
         val intel = core.intel
@@ -165,18 +217,26 @@ class NewsViewModel(
         val visit = ui.visit
         var newCount = 0
 
-        val decoratedByCategory = intel.byCategory.mapValues { (_, list) ->
+        val decoratedByCategory = intel.byCategory.mapValues { (cat, list) ->
             val mapped = list.map { article ->
                 val clustered = intel.annotatedById[article.id] ?: article
                 val isNew = visit != null && (article.publishedAtMillis ?: 0L) > visit
                 if (isNew) newCount++
                 clustered.copy(
+                    category = cat,
                     showingOriginal = article.id in core.originals,
                     isNewSinceVisit = isNew,
                 )
             }
             val filteredFresh = if (ui.newOnly) mapped.filter { it.isNewSinceVisit } else mapped
-            SearchFilter.apply(filteredFresh, core.query)
+            val filteredSubTopic = if (cat == NewsCategory.SPORT && ui.sportSubTopic != SportSubTopic.ALL) {
+                filteredFresh.filter {
+                    NewsRouter.detectSportSubTopic(it.originalTitle, it.originalSummary) == ui.sportSubTopic
+                }
+            } else {
+                filteredFresh
+            }
+            SearchFilter.apply(filteredSubTopic, core.query)
         }
 
         val currentArticles = decoratedByCategory[category].orEmpty()
@@ -191,6 +251,8 @@ class NewsViewModel(
             articles = currentArticles,
             visibleArticles = currentArticles,
             articlesByCategory = decoratedByCategory,
+            sportSubTopic = ui.sportSubTopic,
+            sportCounts = intel.sportCounts,
             savedArticles = extra.saved,
             selectedArticle = selected,
             sourceHealth = extra.health,
@@ -218,14 +280,11 @@ class NewsViewModel(
     init {
         viewModelScope.launch {
             lastVisitAt.value = repository.lastVisitAt()
-            // Start translation model check concurrently so it NEVER blocks initial feed fetch.
             launch(Dispatchers.IO) {
                 runCatching { translator.ensureDutchModel() }
             }
-            // Fetch active category immediately for fastest first contentful paint.
             val initialCategory = NewsCategory.entries[categoryIndex.value]
             refreshCurrent(initial = true, force = true)
-            // Refresh remaining categories in parallel without double-fetching the active one.
             launch(Dispatchers.IO) {
                 NewsCategory.entries
                     .filter { it != initialCategory }
@@ -258,7 +317,6 @@ class NewsViewModel(
                 if (intent.index != categoryIndex.value) {
                     categoryIndex.value = intent.index
                     query.value = ""
-                    // Respect per-category TTL on tab swipe so navigation feels instant.
                     refreshCurrent(initial = false, force = false)
                 }
             }
@@ -292,6 +350,7 @@ class NewsViewModel(
             }
             NewsIntent.ToggleBriefing -> briefingOpen.update { !it }
             NewsIntent.ToggleNewOnly -> newOnly.update { !it }
+            is NewsIntent.SelectSportSubTopic -> sportSubTopic.value = intent.topic
             is NewsIntent.SelectTab -> tab.value = intent.tab
         }
     }
@@ -357,6 +416,7 @@ class NewsViewModel(
     private data class UiBits(
         val briefing: Boolean,
         val newOnly: Boolean,
+        val sportSubTopic: SportSubTopic,
         val tab: AppTab,
         val visit: Long?,
     )

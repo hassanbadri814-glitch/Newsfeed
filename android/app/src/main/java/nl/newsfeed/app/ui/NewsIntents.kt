@@ -15,6 +15,7 @@ sealed interface NewsIntent {
     data object DownloadArabicModel : NewsIntent
     data object ToggleBriefing : NewsIntent
     data object ToggleNewOnly : NewsIntent
+    data class SelectSportSubTopic(val topic: nl.newsfeed.app.data.SportSubTopic) : NewsIntent
     data class SelectTab(val tab: AppTab) : NewsIntent
 }
 

@@ -37,25 +37,33 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.ui.theme.GlassCard
 import nl.newsfeed.app.ui.theme.GlassPillButton
-import nl.newsfeed.app.ui.theme.SignalCyan
+import nl.newsfeed.app.ui.theme.LocalThemeMode
+import nl.newsfeed.app.ui.theme.SignalAmber
+import nl.newsfeed.app.ui.theme.categoryAccent
 
-private val DetailScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA060B16)))
+private val DetailScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0xC0040812)))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArticleDetailScreen(
     article: NewsArticle,
     clusterMembers: List<NewsArticle> = emptyList(),
+    hasArabicModel: Boolean = false,
+    isDownloadingModel: Boolean = false,
+    onDownloadArabic: () -> Unit = {},
     onBack: () -> Unit,
     onToggleOriginal: () -> Unit,
     onToggleBookmark: () -> Unit,
 ) {
     val context = LocalContext.current
+    val mode = LocalThemeMode.current
+    val accent = categoryAccent(article.category, mode)
     val title = if (article.showingOriginal) article.originalTitle else article.title
     val summary = if (article.showingOriginal) article.originalSummary else article.summary
     val timeLabel = remember(article.publishedAtMillis) {
@@ -68,6 +76,9 @@ fun ArticleDetailScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                    actionIconContentColor = MaterialTheme.colorScheme.onBackground,
                 ),
                 title = { Text(article.source, style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
@@ -80,7 +91,7 @@ fun ArticleDetailScreen(
                         Icon(
                             if (article.bookmarked) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                             contentDescription = "Bewaren",
-                            tint = if (article.bookmarked) SignalCyan else MaterialTheme.colorScheme.onSurface,
+                            tint = if (article.bookmarked) accent else MaterialTheme.colorScheme.onBackground,
                         )
                     }
                     IconButton(onClick = { shareArticle(context, article, title) }) {
@@ -101,7 +112,7 @@ fun ArticleDetailScreen(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .height(236.dp)
+                        .height(238.dp)
                         .clip(RoundedCornerShape(22.dp)),
                 ) {
                     AsyncImage(
@@ -115,26 +126,37 @@ fun ArticleDetailScreen(
             }
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SourceBadge(article.source)
+                    SourceBadge(article.source, accentColor = accent)
                     Text(
                         timeLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (article.translated) TranslatedPill()
+                    else if (article.sourceLanguage == "ar") TranslatedPill(label = "AR")
                     CorroborationBadge(article.corroborationCount)
                 }
-                Text(title, style = MaterialTheme.typography.headlineMedium)
+                Text(title, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
                 Text(
                     article.category.labelNl.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = SignalCyan,
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
                     summary.ifBlank { "Open het volledige artikel bij de bron voor de hele tekst." },
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (summary.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    color = if (summary.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
                 )
+                if (article.sourceLanguage == "ar" && !article.translated && !hasArabicModel) {
+                    GlassPillButton(
+                        label = if (isDownloadingModel) "Arabisch model downloaden…" else "Download Arabisch → NL vertaling",
+                        selected = false,
+                        accentColor = SignalAmber,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onDownloadArabic,
+                    )
+                }
                 if (article.translated) {
                     OutlinedButton(onClick = onToggleOriginal) {
                         Icon(AppIcons.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -150,7 +172,7 @@ fun ArticleDetailScreen(
                     }
                 }
                 if (clusterMembers.size > 1) {
-                    GlassCard(modifier = Modifier.fillMaxWidth(), radius = 18.dp) {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), radius = 18.dp, accentBorder = accent) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Bronvergelijking (${clusterMembers.size} bronnen)", style = MaterialTheme.typography.titleMedium)
                             clusterMembers.forEach { member ->
@@ -172,6 +194,7 @@ fun ArticleDetailScreen(
                 GlassPillButton(
                     label = "Lees bij de bron",
                     selected = true,
+                    accentColor = accent,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { openArticle(context, article.link) },
                 )
@@ -181,7 +204,6 @@ fun ArticleDetailScreen(
     }
 }
 
-/** Validates URI scheme (https/http only) so malicious RSS feeds cannot trigger intent:// or javascript: URIs. */
 fun openArticle(context: android.content.Context, url: String) {
     val trimmed = url.trim()
     val uri = Uri.parse(trimmed)

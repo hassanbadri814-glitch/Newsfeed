@@ -8,28 +8,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import nl.newsfeed.app.data.NewsCategory
 
-// Pure OLED True Black (#000000) — maximum battery savings and razor-sharp contrast.
+// Pure OLED True Black (#000000) — razor-sharp contrast & zero pixel power draw.
 val OledBg = Color(0xFF000000)
-val OledSurface = Color(0xFF090D14)
-val OledSurfaceAlt = Color(0xFF131924)
-val OledBorder = Color(0xFF232C3D)
+val OledSurface = Color(0xFF0E131D)
+val OledSurfaceAlt = Color(0xFF171F2E)
+val OledBorder = Color(0xFF28354B)
 
-// Deep Obsidian Dark
-val ObsidianBg = Color(0xFF070C17)
-val ObsidianSurface = Color(0xFF10192B)
-val ObsidianSurfaceAlt = Color(0xFF19253D)
-val ObsidianBorder = Color(0xFF2B3B5A)
+// Midnight Sapphire Dark
+val ObsidianBg = Color(0xFF070D19)
+val ObsidianSurface = Color(0xFF101A2E)
+val ObsidianSurfaceAlt = Color(0xFF1A2842)
+val ObsidianBorder = Color(0xFF2E4266)
 
-// Crisp High-Contrast Light
-val LightBg = Color(0xFFEEF2F7)
+// Crisp Alabaster Light
+val LightBg = Color(0xFFEEF3F9)
 val LightSurface = Color(0xFFFFFFFF)
 val LightSurfaceAlt = Color(0xFFE2E8F0)
 val LightBorder = Color(0xFFCBD5E1)
 
-// Semantic tactical accents (verified high contrast on both dark & light)
+// Semantic tactical & category accents (verified high contrast)
 val SignalCyan = Color(0xFF38BDF8)
-val SignalCyanDeep = Color(0xFF0369A1)
+val SignalCyanDeep = Color(0xFF0284C7)
 val SignalAmber = Color(0xFFFBBF24)
 val SignalAmberDeep = Color(0xFFB45309)
 val SignalEmerald = Color(0xFF34D399)
@@ -37,16 +38,33 @@ val SignalEmeraldDeep = Color(0xFF047857)
 val SignalRose = Color(0xFFFB7185)
 val SignalRoseDeep = Color(0xFFBE123C)
 val SignalRed = Color(0xFFEF4444)
+val SignalIndigo = Color(0xFF818CF8)
+
+/** Dynamic brand accent color per news tab for instant visual orientation. */
+fun categoryAccent(category: NewsCategory, themeMode: ThemeMode): Color = when (themeMode) {
+    ThemeMode.LIGHT -> when (category) {
+        NewsCategory.DUTCH -> SignalCyanDeep
+        NewsCategory.WAR -> SignalRoseDeep
+        NewsCategory.MIDDLE_EAST -> SignalAmberDeep
+        NewsCategory.SPORT -> SignalEmeraldDeep
+    }
+    ThemeMode.OLED, ThemeMode.DARK -> when (category) {
+        NewsCategory.DUTCH -> SignalCyan
+        NewsCategory.WAR -> SignalRose
+        NewsCategory.MIDDLE_EAST -> SignalAmber
+        NewsCategory.SPORT -> SignalEmerald
+    }
+}
 
 val LocalThemeMode = staticCompositionLocalOf { ThemeMode.OLED }
 
 private val OledColors = darkColorScheme(
     primary = SignalCyan,
-    onPrimary = Color(0xFF000810),
+    onPrimary = Color(0xFF000A14),
     secondary = SignalAmber,
-    onSecondary = Color(0xFF120B00),
+    onSecondary = Color(0xFF160E00),
     tertiary = SignalEmerald,
-    onTertiary = Color(0xFF00140C),
+    onTertiary = Color(0xFF00160D),
     error = SignalRed,
     onError = Color.White,
     background = OledBg,
@@ -54,7 +72,7 @@ private val OledColors = darkColorScheme(
     surface = OledSurface,
     onSurface = Color(0xFFFFFFFF),
     surfaceVariant = OledSurfaceAlt,
-    onSurfaceVariant = Color(0xFFCBD5E1),
+    onSurfaceVariant = Color(0xFFC2D0E3),
     outline = OledBorder,
 )
 
@@ -72,7 +90,7 @@ private val DarkColors = darkColorScheme(
     surface = ObsidianSurface,
     onSurface = Color(0xFFF8FAFC),
     surfaceVariant = ObsidianSurfaceAlt,
-    onSurfaceVariant = Color(0xFFCBD5E1),
+    onSurfaceVariant = Color(0xFFC7D4E7),
     outline = ObsidianBorder,
 )
 
@@ -86,9 +104,9 @@ private val LightColors = lightColorScheme(
     error = SignalRoseDeep,
     onError = Color.White,
     background = LightBg,
-    onBackground = Color(0xFF020617),
+    onBackground = Color(0xFF0F172A),
     surface = LightSurface,
-    onSurface = Color(0xFF020617),
+    onSurface = Color(0xFF0F172A),
     surfaceVariant = LightSurfaceAlt,
     onSurfaceVariant = Color(0xFF334155),
     outline = LightBorder,

@@ -146,7 +146,10 @@ class NewsRepository(
                 if (!result.notModified && result.items.isNotEmpty()) {
                     result.items
                         .filter { TopicFilter.matches(result.source.filter, it.title, it.summary) }
-                        .forEach { item -> mapped += toArticle(item, result.source) }
+                        .forEach { item ->
+                            val targetCategory = NewsRouter.routeCategory(result.source.category, item.title, item.summary)
+                            mapped += toArticle(item, result.source, targetCategory)
+                        }
                 }
             }
 
@@ -251,8 +254,12 @@ class NewsRepository(
         database.sourceHealthDao().upsertAll(entities)
     }
 
-    private fun toArticle(item: RawFeedItem, source: FeedSource): NewsArticle {
-        val id = sha1Hex("${source.category.id}|${ArticleDeduplicator.normalizeLink(item.link)}|${item.title}")
+    private fun toArticle(
+        item: RawFeedItem,
+        source: FeedSource,
+        targetCategory: NewsCategory = source.category,
+    ): NewsArticle {
+        val id = sha1Hex("${targetCategory.id}|${ArticleDeduplicator.normalizeLink(item.link)}|${item.title}")
         return NewsArticle(
             id = id,
             title = item.title,
@@ -262,7 +269,7 @@ class NewsRepository(
             link = item.link,
             source = source.name,
             sourceLanguage = source.language,
-            category = source.category,
+            category = targetCategory,
             publishedAtMillis = item.publishedAtMillis,
             imageUrl = item.imageUrl,
             translated = false,

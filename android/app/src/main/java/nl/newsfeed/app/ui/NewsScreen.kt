@@ -55,6 +55,7 @@ import kotlinx.coroutines.launch
 import nl.newsfeed.app.data.FeedCatalog
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.data.NewsCategory
+import nl.newsfeed.app.data.SportSubTopic
 import nl.newsfeed.app.translate.ModelStatus
 import nl.newsfeed.app.ui.map.MapScreen
 import nl.newsfeed.app.ui.map.MapViewModel
@@ -67,6 +68,7 @@ import nl.newsfeed.app.ui.theme.SignalAmber
 import nl.newsfeed.app.ui.theme.SignalCyan
 import nl.newsfeed.app.ui.theme.SignalEmerald
 import nl.newsfeed.app.ui.theme.ThemeMode
+import nl.newsfeed.app.ui.theme.categoryAccent
 
 @Composable
 fun NewsAppRoot(
@@ -76,9 +78,16 @@ fun NewsAppRoot(
     onSetThemeMode: (ThemeMode) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val translatorState by viewModel.translatorState.collectAsStateWithLifecycle()
     val selected = state.selectedArticle
     var mapEverOpened by remember { mutableStateOf(false) }
     if (state.tab == AppTab.MAP) mapEverOpened = true
+
+    val activeAccent = if (state.tab == AppTab.NEWS) {
+        categoryAccent(state.category, themeMode)
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
 
     if (selected != null) {
         BackHandler { viewModel.onIntent(NewsIntent.CloseArticle) }
@@ -88,6 +97,9 @@ fun NewsAppRoot(
         ArticleDetailScreen(
             article = selected,
             clusterMembers = cluster?.members.orEmpty(),
+            hasArabicModel = "ar" in translatorState.downloadedLanguages,
+            isDownloadingModel = translatorState.status == ModelStatus.DOWNLOADING,
+            onDownloadArabic = { viewModel.onIntent(NewsIntent.DownloadArabicModel) },
             onBack = { viewModel.onIntent(NewsIntent.CloseArticle) },
             onToggleOriginal = { viewModel.onIntent(NewsIntent.ToggleOriginal(selected.id)) },
             onToggleBookmark = { viewModel.onIntent(NewsIntent.ToggleBookmark(selected.id)) },
@@ -99,11 +111,11 @@ fun NewsAppRoot(
                 GlassBottomBar {
                     AppTab.entries.forEach { tab ->
                         val active = state.tab == tab
-                        val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        val tabColor = if (active) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                                .background(if (active) activeAccent.copy(alpha = 0.16f) else Color.Transparent)
                                 .clickable { viewModel.onIntent(NewsIntent.SelectTab(tab)) }
                                 .padding(horizontal = 18.dp, vertical = 7.dp),
                         ) {
@@ -119,7 +131,7 @@ fun NewsAppRoot(
                                             AppTab.SAVED -> AppIcons.Bookmarks
                                         },
                                         contentDescription = tab.labelNl,
-                                        tint = tint,
+                                        tint = tabColor,
                                         modifier = Modifier.size(21.dp),
                                     )
                                     if (tab == AppTab.SAVED && state.savedArticles.isNotEmpty()) {
@@ -135,7 +147,7 @@ fun NewsAppRoot(
                                 Text(
                                     tab.labelNl,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = tint,
+                                    color = tabColor,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 )
                             }
@@ -163,8 +175,7 @@ fun NewsAppRoot(
                     )
                 }
 
-                // Keep MapScreen alive once opened, while hiding its TextureView cleanly via View.GONE
-                // (never alpha(0f) hacks which freeze SurfaceView/TextureView compositing!).
+                // Keep MapScreen alive once opened, while hiding its TextureView cleanly via View.GONE.
                 if (mapEverOpened) {
                     MapScreen(
                         viewModel = mapViewModel,
@@ -192,6 +203,8 @@ private fun NewsHomeScreen(
 ) {
     val pagerState = rememberPagerState(initialPage = state.categoryIndex, pageCount = { NewsCategory.entries.size })
     val scope = rememberCoroutineScope()
+    val currentCategory = NewsCategory.entries[pagerState.currentPage]
+    val activeAccent = categoryAccent(currentCategory, themeMode)
 
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage != state.categoryIndex) {
@@ -210,11 +223,11 @@ private fun NewsHomeScreen(
             .statusBarsPadding(),
     ) {
         GlassTopBar(
-            title = "Nieuws",
-            subtitle = "${FeedCatalog.sources.size} bronnen · automatisch Nederlands",
-            leadingDotColor = if (state.refreshing) SignalAmber else SignalEmerald,
+            title = currentCategory.labelNl,
+            subtitle = "${FeedCatalog.sources.size} live bronnen · slim gefilterd",
+            leadingDotColor = if (state.refreshing) SignalAmber else activeAccent,
+            accentBorder = activeAccent,
         ) {
-            // One-tap OLED Black / Dark / Light cycle button right in the header!
             GlassIconButton(
                 icon = AppIcons.Moon,
                 contentDescription = "Schakel OLED / Donker / Licht (${themeMode.labelNl})",
@@ -229,29 +242,49 @@ private fun NewsHomeScreen(
                     onSetThemeMode(next)
                 },
             )
-            GlassIconButton(AppIcons.Search, "Zoeken", highlighted = state.searchOpen) {
+            GlassIconButton(AppIcons.Search, "Zoeken", highlighted = state.searchOpen, highlightColor = activeAccent) {
                 onIntent(NewsIntent.ToggleSearch)
             }
             GlassIconButton(AppIcons.Tune, "Instellingen en bronnen") {
                 onIntent(NewsIntent.ToggleSources)
             }
-            GlassPillButton("Briefing") { onIntent(NewsIntent.ToggleBriefing) }
+            GlassPillButton("Briefing", accentColor = activeAccent) { onIntent(NewsIntent.ToggleBriefing) }
         }
 
         CategoryPagerTabs(
             selectedIndex = pagerState.currentPage,
+            themeMode = themeMode,
             onSelect = { index ->
                 scope.launch { pagerState.animateScrollToPage(index) }
             },
         )
 
-        ActivityRadarBar(
-            radar = state.radar,
-            onRegionClick = onJumpToMapRegion,
-        )
+        // Show Sport sub-topic chips (Darten, Voetbal, F1, etc.) on the Sport tab; show ActivityRadar elsewhere!
+        if (currentCategory == NewsCategory.SPORT) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                items(SportSubTopic.entries, key = { it.name }) { topic ->
+                    val count = state.sportCounts[topic] ?: 0
+                    val label = if (count > 0 && topic != SportSubTopic.ALL) "${topic.labelNl} $count" else topic.labelNl
+                    GlassPillButton(
+                        label = label,
+                        selected = state.sportSubTopic == topic,
+                        accentColor = activeAccent,
+                        onClick = { onIntent(NewsIntent.SelectSportSubTopic(topic)) },
+                    )
+                }
+            }
+        } else {
+            ActivityRadarBar(
+                radar = state.radar,
+                onRegionClick = onJumpToMapRegion,
+            )
+        }
 
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -259,11 +292,13 @@ private fun NewsHomeScreen(
             GlassPillButton(
                 label = newLabel,
                 selected = state.newOnly,
+                accentColor = activeAccent,
                 onClick = { onIntent(NewsIntent.ToggleNewOnly) },
             )
             GlassPillButton(
                 label = if (themeMode == ThemeMode.OLED) "OLED ●" else themeMode.labelNl,
                 selected = themeMode == ThemeMode.OLED,
+                accentColor = SignalAmber,
                 onClick = {
                     onSetThemeMode(if (themeMode == ThemeMode.OLED) ThemeMode.DARK else ThemeMode.OLED)
                 },
@@ -379,6 +414,7 @@ private fun SavedTab(state: NewsUiState, onIntent: (NewsIntent) -> Unit) {
 @Composable
 private fun CategoryPagerTabs(
     selectedIndex: Int,
+    themeMode: ThemeMode,
     onSelect: (Int) -> Unit,
 ) {
     LazyRow(
@@ -390,6 +426,7 @@ private fun CategoryPagerTabs(
             GlassPillButton(
                 label = category.labelNl,
                 selected = index == selectedIndex,
+                accentColor = categoryAccent(category, themeMode),
                 onClick = { onSelect(index) },
             )
         }
@@ -468,7 +505,7 @@ private fun EmptyState(state: NewsUiState, onIntent: (NewsIntent) -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            state.error ?: if (state.query.isNotBlank()) "Geen resultaten voor deze zoekopdracht." else "Geen berichten beschikbaar.",
+            state.error ?: if (state.query.isNotBlank()) "Geen resultaten voor deze zoekopdracht." else "Geen berichten binnen deze filter.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

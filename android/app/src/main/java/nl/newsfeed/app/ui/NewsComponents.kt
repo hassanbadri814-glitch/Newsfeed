@@ -41,33 +41,45 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.ui.theme.GlassCard
+import nl.newsfeed.app.ui.theme.LocalThemeMode
 import nl.newsfeed.app.ui.theme.SignalAmber
 import nl.newsfeed.app.ui.theme.SignalCyan
 import nl.newsfeed.app.ui.theme.SignalEmerald
+import nl.newsfeed.app.ui.theme.ThemeMode
+import nl.newsfeed.app.ui.theme.categoryAccent
 
 private val HeroScrim = Brush.verticalGradient(
-    0f to Color.Transparent,
-    0.38f to Color(0x28040A14),
-    1f to Color(0xE8040914),
-)
-
-private val HeroFallbackBg = Brush.linearGradient(
-    listOf(Color(0xFF0E294A), Color(0xFF0A1428)),
+    0f to Color(0x18000000),
+    0.35f to Color(0x45030712),
+    1f to Color(0xF2020612),
 )
 
 @Composable
-fun SourceBadge(source: String, onDark: Boolean = false, modifier: Modifier = Modifier) {
-    val bg = if (onDark) Color(0x5538BDF8) else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-    val fg = if (onDark) Color(0xFFE0F2FE) else MaterialTheme.colorScheme.primary
+fun SourceBadge(
+    source: String,
+    accentColor: Color? = null,
+    onDark: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val isX = source.startsWith("X · ")
+    val baseAccent = when {
+        isX -> SignalAmber
+        accentColor != null -> accentColor
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val bg = if (onDark) baseAccent.copy(alpha = 0.28f) else baseAccent.copy(alpha = 0.16f)
+    val fg = if (onDark) Color.White else baseAccent
+    val display = if (isX) "𝕏 ${source.removePrefix("X · ")}" else source
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .border(0.75.dp, baseAccent.copy(alpha = if (onDark) 0.6f else 0.35f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 2.5.dp),
     ) {
         Text(
-            text = source.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
+            text = display.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.4.sp),
             color = fg,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -79,7 +91,7 @@ fun SourceBadge(source: String, onDark: Boolean = false, modifier: Modifier = Mo
 @Composable
 fun CorroborationBadge(count: Int, onDark: Boolean = false, modifier: Modifier = Modifier) {
     if (count <= 1) return
-    val bg = if (onDark) Color(0x4534D399) else SignalEmerald.copy(alpha = 0.15f)
+    val bg = if (onDark) Color(0x4D10B981) else SignalEmerald.copy(alpha = 0.16f)
     val fg = if (onDark) Color(0xFFA7F3D0) else SignalEmerald
     Box(
         modifier = modifier
@@ -98,18 +110,18 @@ fun CorroborationBadge(count: Int, onDark: Boolean = false, modifier: Modifier =
 }
 
 @Composable
-fun TranslatedPill(onDark: Boolean = false, modifier: Modifier = Modifier) {
-    val bg = if (onDark) Color(0x40F59E0B) else SignalAmber.copy(alpha = 0.16f)
+fun TranslatedPill(onDark: Boolean = false, label: String = "NL", modifier: Modifier = Modifier) {
+    val bg = if (onDark) Color(0x45F59E0B) else SignalAmber.copy(alpha = 0.16f)
     val fg = if (onDark) Color(0xFFFDE68A) else SignalAmber
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(
-            text = "NL",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
             color = fg,
             fontWeight = FontWeight.Bold,
         )
@@ -123,6 +135,8 @@ fun HeroStoryCard(
     onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mode = LocalThemeMode.current
+    val accent = categoryAccent(article.category, mode)
     val title = if (article.showingOriginal) article.originalTitle else article.title
     val timeLabel = remember(article.publishedAtMillis) {
         RelativeTime.formatDutch(article.publishedAtMillis)
@@ -132,9 +146,9 @@ fun HeroStoryCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(272.dp)
+            .height(268.dp)
             .clip(shape)
-            .border(1.dp, Color(0x38FFFFFF), shape)
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
             .clickable(onClick = onClick),
     ) {
         if (!article.imageUrl.isNullOrBlank()) {
@@ -145,26 +159,49 @@ fun HeroStoryCard(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Box(Modifier.fillMaxSize().background(HeroFallbackBg))
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.34f), Color(0xFF0A1120)))),
+            )
         }
         Box(Modifier.fillMaxSize().background(HeroScrim))
 
-        // Top bookmark action
+        // Category badge top-left
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xB8040812))
+                .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+        ) {
+            Text(
+                article.category.labelNl.uppercase(),
+                color = Color.White,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.7.sp,
+            )
+        }
+
+        // Top-right bookmark button
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(12.dp)
                 .size(36.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x99060B16))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                .background(Color(0xA6040812))
+                .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(12.dp))
                 .clickable(onClick = onToggleBookmark),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 if (article.bookmarked) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                 contentDescription = "Bewaren",
-                tint = if (article.bookmarked) SignalCyan else Color.White,
+                tint = if (article.bookmarked) accent else Color.White,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -178,13 +215,14 @@ fun HeroStoryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                SourceBadge(article.source, onDark = true)
+                SourceBadge(article.source, accentColor = accent, onDark = true)
                 Text(
                     timeLabel,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.88f),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 )
                 if (article.translated) TranslatedPill(onDark = true)
+                else if (article.sourceLanguage == "ar") TranslatedPill(onDark = true, label = "AR")
                 CorroborationBadge(article.corroborationCount, onDark = true)
             }
             Spacer(Modifier.height(10.dp))
@@ -205,6 +243,8 @@ fun EditorialNewsCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mode = LocalThemeMode.current
+    val accent = categoryAccent(article.category, mode)
     val title = if (article.showingOriginal) article.originalTitle else article.title
     val summary = if (article.showingOriginal) article.originalSummary else article.summary
     val timeLabel = remember(article.publishedAtMillis) {
@@ -215,6 +255,7 @@ fun EditorialNewsCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         radius = 20.dp,
+        accentBorder = if (article.isNewSinceVisit) accent else null,
     ) {
         Row(
             modifier = Modifier.padding(13.dp),
@@ -225,7 +266,7 @@ fun EditorialNewsCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    SourceBadge(article.source)
+                    SourceBadge(article.source, accentColor = accent)
                     Text(
                         timeLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -236,10 +277,11 @@ fun EditorialNewsCard(
                             Modifier
                                 .size(6.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(SignalCyan),
+                                .background(accent),
                         )
                     }
                     if (article.translated) TranslatedPill()
+                    else if (article.sourceLanguage == "ar") TranslatedPill(label = "AR")
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
@@ -275,8 +317,9 @@ fun EditorialNewsCard(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(88.dp)
+                        .size(92.dp)
                         .clip(RoundedCornerShape(14.dp))
+                        .border(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
             }
@@ -306,8 +349,8 @@ fun ShimmerBlock(
         animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
         label = "shimmerShift",
     )
-    val base = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-    val highlight = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+    val base = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
+    val highlight = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f)
     Box(
         modifier
             .clip(shape)

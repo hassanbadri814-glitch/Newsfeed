@@ -28,38 +28,39 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-// Static zero-allocation surface brushes — 100% matched to ThemeMode for guaranteed text legibility.
-private val OledCardFill = Brush.verticalGradient(listOf(Color(0xFF0C111B), Color(0xFF070A10)))
-private val DarkCardFill = Brush.verticalGradient(listOf(Color(0xFF131D31), Color(0xFF0D1524)))
+// Static zero-allocation surface brushes matched to ThemeMode for razor-sharp legibility.
+private val OledCardFill = Brush.verticalGradient(listOf(Color(0xFF101622), Color(0xFF0A0E16)))
+private val DarkCardFill = Brush.verticalGradient(listOf(Color(0xFF142038), Color(0xFF0E1728)))
 private val LightCardFill = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF8FAFC)))
-private val MapOverlayFill = Brush.verticalGradient(listOf(Color(0xEC060A12), Color(0xE004070D)))
+private val MapOverlayFill = Brush.verticalGradient(listOf(Color(0xF0080C15), Color(0xE605080F)))
 
-private val OledCardBorder = Brush.verticalGradient(listOf(Color(0xFF2D394F), Color(0xFF151C28)))
-private val DarkCardBorder = Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x1838BDF8)))
+private val OledCardBorder = Brush.verticalGradient(listOf(Color(0xFF33435E), Color(0xFF182233)))
+private val DarkCardBorder = Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x2038BDF8)))
 private val LightCardBorder = Brush.verticalGradient(listOf(Color(0xFFCBD5E1), Color(0xFFE2E8F0)))
-private val MapOverlayBorder = Brush.verticalGradient(listOf(Color(0x55FFFFFF), Color(0x2238BDF8)))
-
-private val SelectedPillFillDark = Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF0EA5E9)))
-private val SelectedPillFillLight = Brush.linearGradient(listOf(Color(0xFF0369A1), Color(0xFF0284C7)))
+private val MapOverlayBorder = Brush.verticalGradient(listOf(Color(0x60FFFFFF), Color(0x2438BDF8)))
 
 @Composable
-fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
+fun GlassBackdrop(
+    accentColor: Color = SignalCyan,
+    content: @Composable BoxScope.() -> Unit,
+) {
     val mode = LocalThemeMode.current
     val base = MaterialTheme.colorScheme.background
     val contentColor = MaterialTheme.colorScheme.onBackground
 
     val modifier = if (mode == ThemeMode.OLED) {
-        // True OLED Black (#000000) keeps pixels completely off for max battery savings & crisp contrast.
+        // Pure OLED #000000 keeps pixels fully off for maximum battery life & crisp contrast.
         Modifier.fillMaxSize().background(OledBg)
     } else {
-        val glowTop = if (mode == ThemeMode.DARK) Color(0x2C38BDF8) else Color(0x2438BDF8)
-        val glowBottom = if (mode == ThemeMode.DARK) Color(0x1FF59E0B) else Color(0x1FFBBF24)
+        val glowTop = accentColor.copy(alpha = if (mode == ThemeMode.DARK) 0.22f else 0.16f)
+        val glowBottom = if (mode == ThemeMode.DARK) Color(0x18F59E0B) else Color(0x180EA5E9)
         Modifier
             .fillMaxSize()
             .background(base)
@@ -67,20 +68,20 @@ fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(glowTop, Color.Transparent),
-                        center = Offset(size.width * 0.15f, size.height * 0.06f),
-                        radius = size.width * 0.9f,
+                        center = Offset(size.width * 0.18f, size.height * 0.04f),
+                        radius = size.width * 0.92f,
                     ),
-                    radius = size.width * 0.9f,
-                    center = Offset(size.width * 0.15f, size.height * 0.06f),
+                    radius = size.width * 0.92f,
+                    center = Offset(size.width * 0.18f, size.height * 0.04f),
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(glowBottom, Color.Transparent),
-                        center = Offset(size.width * 0.92f, size.height * 0.88f),
-                        radius = size.width * 0.8f,
+                        center = Offset(size.width * 0.92f, size.height * 0.90f),
+                        radius = size.width * 0.85f,
                     ),
-                    radius = size.width * 0.8f,
-                    center = Offset(size.width * 0.92f, size.height * 0.88f),
+                    radius = size.width * 0.85f,
+                    center = Offset(size.width * 0.92f, size.height * 0.90f),
                 )
             }
     }
@@ -90,14 +91,12 @@ fun GlassBackdrop(content: @Composable BoxScope.() -> Unit) {
     }
 }
 
-/**
- * Guarantees LocalContentColor matches the actual card surface (fixes black titles on dark cards forever).
- */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     radius: Dp = 20.dp,
     darkOverlay: Boolean = false,
+    accentBorder: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -110,6 +109,7 @@ fun GlassCard(
         else -> LightCardFill
     }
     val border = when {
+        accentBorder != null -> Brush.verticalGradient(listOf(accentBorder.copy(alpha = 0.65f), accentBorder.copy(alpha = 0.18f)))
         darkOverlay -> MapOverlayBorder
         mode == ThemeMode.OLED -> OledCardBorder
         mode == ThemeMode.DARK -> DarkCardBorder
@@ -117,7 +117,7 @@ fun GlassCard(
     }
     val fg = when {
         darkOverlay -> Color.White
-        mode == ThemeMode.LIGHT -> Color(0xFF020617)
+        mode == ThemeMode.LIGHT -> Color(0xFF0F172A)
         else -> Color.White
     }
 
@@ -139,29 +139,29 @@ fun GlassPillButton(
     selected: Boolean = false,
     modifier: Modifier = Modifier,
     darkOverlay: Boolean = false,
+    accentColor: Color? = null,
     onClick: () -> Unit,
 ) {
     val mode = LocalThemeMode.current
     val isDark = darkOverlay || mode != ThemeMode.LIGHT
+    val resolvedAccent = accentColor ?: if (isDark) SignalCyan else SignalCyanDeep
     val shape = RoundedCornerShape(999.dp)
     val fill = when {
-        selected && isDark -> SelectedPillFillDark
-        selected -> SelectedPillFillLight
+        selected -> Brush.linearGradient(listOf(resolvedAccent, resolvedAccent.copy(alpha = 0.84f)))
         darkOverlay -> MapOverlayFill
         mode == ThemeMode.OLED -> OledCardFill
         mode == ThemeMode.DARK -> DarkCardFill
         else -> LightCardFill
     }
     val border = when {
-        selected -> Brush.verticalGradient(listOf(Color(0xAAFFFFFF), Color(0x44FFFFFF)))
+        selected -> Brush.verticalGradient(listOf(Color(0xBBFFFFFF), resolvedAccent))
         darkOverlay -> MapOverlayBorder
         mode == ThemeMode.OLED -> OledCardBorder
         mode == ThemeMode.DARK -> DarkCardBorder
         else -> LightCardBorder
     }
     val textColor = when {
-        selected && isDark -> Color(0xFF000810)
-        selected -> Color.White
+        selected -> if (resolvedAccent.luminance() > 0.45f) Color(0xFF020617) else Color.White
         darkOverlay -> Color.White
         mode == ThemeMode.LIGHT -> Color(0xFF0F172A)
         else -> Color.White
@@ -199,7 +199,7 @@ fun GlassIconButton(
 ) {
     val mode = LocalThemeMode.current
     val fill = when {
-        highlighted -> Brush.verticalGradient(listOf(highlightColor.copy(alpha = 0.34f), highlightColor.copy(alpha = 0.18f)))
+        highlighted -> Brush.verticalGradient(listOf(highlightColor.copy(alpha = 0.34f), highlightColor.copy(alpha = 0.16f)))
         darkOverlay -> MapOverlayFill
         mode == ThemeMode.OLED -> OledCardFill
         mode == ThemeMode.DARK -> DarkCardFill
@@ -238,17 +238,19 @@ fun GlassTopBar(
     subtitle: String,
     modifier: Modifier = Modifier,
     leadingDotColor: Color? = null,
+    accentBorder: Color? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val mode = LocalThemeMode.current
-    val titleColor = if (mode == ThemeMode.LIGHT) Color(0xFF020617) else Color.White
-    val subtitleColor = if (mode == ThemeMode.LIGHT) Color(0xFF475569) else Color(0xFFCBD5E1)
+    val titleColor = if (mode == ThemeMode.LIGHT) Color(0xFF0F172A) else Color.White
+    val subtitleColor = if (mode == ThemeMode.LIGHT) Color(0xFF475569) else Color(0xFFC2D0E3)
 
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         radius = 22.dp,
+        accentBorder = accentBorder,
     ) {
         Row(
             Modifier
@@ -264,7 +266,7 @@ fun GlassTopBar(
                     if (leadingDotColor != null) {
                         Box(
                             Modifier
-                                .size(8.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(leadingDotColor),
                         )
@@ -285,7 +287,7 @@ fun GlassTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
         }
     }
 }

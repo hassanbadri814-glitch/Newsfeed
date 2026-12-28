@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -23,11 +24,22 @@ class RssClient(
     private val client: OkHttpClient,
     private val feedCacheDao: FeedCacheDao,
 ) {
-    private val globalGate = Semaphore(MAX_CONCURRENT_REQUESTS)
+    private val directGate = Semaphore(MAX_CONCURRENT_DIRECT)
+    private val googleNewsGate = Semaphore(MAX_CONCURRENT_GNEWS)
 
     suspend fun fetchAll(sources: List<FeedSource>): List<FeedFetchResult> = coroutineScope {
         sources.map { source ->
-            async { globalGate.withPermit { fetchOne(source) } }
+            async {
+                val isGNews = isGoogleNewsUrl(source.url)
+                if (isGNews) {
+                    googleNewsGate.withPermit {
+                        delay(GNEWS_SPACING_MS)
+                        fetchOne(source)
+                    }
+                } else {
+                    directGate.withPermit { fetchOne(source) }
+                }
+            }
         }.awaitAll()
     }
 
@@ -49,10 +61,10 @@ class RssClient(
                 cached?.etag?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-None-Match", it) }
                 cached?.lastModified?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-Modified-Since", it) }
 
+                var retryAfterBackoff = false
                 client.newCall(requestBuilder.build()).execute().use { response ->
                     lastCode = response.code
                     if (response.code == 304 && cached != null) {
-                        // Skip expensive XML re-parsing when upstream confirms nothing changed.
                         return@withContext FeedFetchResult(
                             source = source,
                             items = emptyList(),
@@ -64,8 +76,9 @@ class RssClient(
                     }
                     if (!response.isSuccessful) {
                         lastError = "HTTP ${response.code}"
-                        // Only retry with alternate User-Agent on bot-blocking status codes.
-                        if (index == 0 && response.code !in RETRY_UA_CODES) {
+                        if (response.code == 429 && index == 0) {
+                            retryAfterBackoff = true
+                        } else if (index == 0 && response.code !in RETRY_UA_CODES) {
                             stopRetrying = true
                         }
                         return@use
@@ -94,12 +107,12 @@ class RssClient(
                         httpCode = response.code,
                     )
                 }
+                if (retryAfterBackoff) delay(RATE_LIMIT_BACKOFF_MS)
                 if (stopRetrying) break
             } catch (e: CancellationException) {
                 throw e
             } catch (error: Exception) {
                 lastError = error.message ?: error.javaClass.simpleName
-                // Don't double-wait on network timeouts.
                 if (error is IOException) break
             }
         }
@@ -138,13 +151,20 @@ class RssClient(
     }
 
     companion object {
-        const val MAX_CONCURRENT_REQUESTS = 10
+        const val MAX_CONCURRENT_REQUESTS = 12
+        const val MAX_CONCURRENT_DIRECT = 12
+        const val MAX_CONCURRENT_GNEWS = 2
+        const val GNEWS_SPACING_MS = 220L
+        const val RATE_LIMIT_BACKOFF_MS = 900L
         const val MAX_FEED_BYTES = 5 * 1024 * 1024
         private val RETRY_UA_CODES = setOf(401, 403, 406, 429)
 
         const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-        const val APP_UA = "NewsfeedAndroid/2.0 (https://github.com/hassanbadri814-glitch/Newsfeed)"
+        const val APP_UA = "NewsfeedAndroid/2.3 (https://github.com/hassanbadri814-glitch/Newsfeed)"
+
+        fun isGoogleNewsUrl(url: String): Boolean =
+            url.contains("news.google.com/rss", ignoreCase = true)
 
         fun looksLikeFeed(body: String): Boolean {
             if (body.isBlank()) return false
@@ -174,10 +194,10 @@ class RssClient(
 
         fun defaultClient(cacheDir: File): OkHttpClient =
             OkHttpClient.Builder()
-                .cache(Cache(File(cacheDir, "http_feed_cache"), 24L * 1024 * 1024))
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .callTimeout(14, TimeUnit.SECONDS)
+                .cache(Cache(File(cacheDir, "http_feed_cache"), 32L * 1024 * 1024))
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .callTimeout(12, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
     }

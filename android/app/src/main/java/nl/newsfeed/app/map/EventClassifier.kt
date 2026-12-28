@@ -36,7 +36,7 @@ object EventClassifier {
         "airstrike", "air strike", "luchtaanval", "missile", "raket", "ballistic", "cruise missile",
         "iskander", "kinzhal", "kalibr", "glide bomb", "fab-", "bombardment", "bombardement",
         "strike hits", "strikes hit", "explosion", "explosie", "rocket barrage", "barrage",
-        "houthi attack", "idf strike", "coalition strike", "us strikes",
+        "idf strike", "coalition strike", "us strikes",
         // AR
         "غارة", "غارات", "ضربة جوية", "ضربات جوية", "قصف جوي", "صاروخ", "صواريخ",
         "باليستي", "باليستية", "كروز", "انفجار", "انفجارات", "استهداف", "تفجير",

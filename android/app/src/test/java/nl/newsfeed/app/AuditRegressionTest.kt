@@ -142,6 +142,6 @@ class AuditRegressionTest {
         assertThat(props.getString("icon")).isEqualTo("icon-airstrike")
 
         val ringsJson = JSONObject(MapRepository.buildRingsGeoJson(event, listOf(50, 150)))
-        assertThat(ringsJson.getJSONArray("features").length()).isEqualTo(4)
+        assertThat(ringsJson.getJSONArray("features").length()).isEqualTo(5)
     }
 }

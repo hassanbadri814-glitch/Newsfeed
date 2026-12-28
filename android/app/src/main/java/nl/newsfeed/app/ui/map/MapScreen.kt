@@ -36,8 +36,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -64,9 +67,12 @@ import nl.newsfeed.app.map.EventType
 import nl.newsfeed.app.map.MapEvent
 import nl.newsfeed.app.map.MapRegion
 import nl.newsfeed.app.map.MapStyleId
+import nl.newsfeed.app.map.MapTimeWindow
 import nl.newsfeed.app.map.MapUnit
 import nl.newsfeed.app.map.SplitTerritoryGeoJson
 import nl.newsfeed.app.map.TerrainStats
+import nl.newsfeed.app.translate.ModelStatus
+import nl.newsfeed.app.translate.TranslatorState
 import nl.newsfeed.app.ui.AppIcons
 import nl.newsfeed.app.ui.RelativeTime
 import nl.newsfeed.app.ui.openArticle
@@ -90,15 +96,14 @@ private fun formatTimestamp(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(mapTimeFormatter)
 
 private fun formatKm2(km2: Double): String = when {
-    km2 >= 10_000 -> String.format(Locale("nl"), "%,.0f", km2)
     km2 >= 100 -> String.format(Locale("nl"), "%,.0f", km2)
     else -> String.format(Locale("nl"), "%.1f", km2)
 }
 
-private fun parseEventColor(hex: String): Color = try {
+private fun parseColor(hex: String, fallback: Color = SignalCyan): Color = try {
     Color(android.graphics.Color.parseColor(hex))
 } catch (_: Exception) {
-    SignalCyan
+    fallback
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,6 +113,7 @@ fun MapScreen(
     isVisible: Boolean,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val translatorState by viewModel.translatorState.collectAsStateWithLifecycle()
     var showOriginal by remember { mutableStateOf(false) }
 
     DisposableEffect(isVisible) {
@@ -121,6 +127,7 @@ fun MapScreen(
     val territoryKey = remember(terr?.snapshotId, terr?.changedIds?.size) {
         "${terr?.snapshotId ?: "none"}-${terr?.changedIds?.size ?: 0}"
     }
+    val verifiedCount = remember(state.visibleEvents) { state.visibleEvents.count { it.isVerified } }
 
     Box(if (isVisible) Modifier.fillMaxSize() else Modifier.size(0.dp)) {
         MapLibreView(
@@ -136,8 +143,13 @@ fun MapScreen(
             eventsRenderKey = state.eventsRenderKey,
             ringsGeoJson = state.ringsGeoJson,
             ringsRenderKey = state.ringsRenderKey,
+            measureGeoJson = state.measureGeoJson,
+            measureRenderKey = state.measureRenderKey,
+            measureMode = state.measureMode,
             events = state.visibleEvents,
             showTerritory = state.showTerritory,
+            showMeZones = state.showMeZones,
+            showCorridors = state.showCorridors,
             showUnits = state.showUnits,
             showAttacks = state.showAttacks,
             showEvents = state.showEvents,
@@ -148,22 +160,24 @@ fun MapScreen(
                 viewModel.selectEvent(event)
             },
             onUnitClick = viewModel::selectUnit,
-            onTerritoryClick = viewModel::selectTerritory,
+            onAreaClick = viewModel::selectArea,
+            onMeasureTap = viewModel::addMeasurePoint,
+            onBoundsChanged = viewModel::updateCameraBounds,
             modifier = if (isVisible) Modifier.fillMaxSize() else Modifier.size(0.dp),
         )
 
         if (!isVisible) return@Box
 
-        // Top tactical intelligence HUD
+        // Top Tactical Intelligence HUD
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Row 1: Telemetry & quick buttons
+            // Row 1: Telemetry + Search + Feed + Layers
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -173,9 +187,9 @@ fun MapScreen(
             ) {
                 GlassCard(radius = 999.dp, darkOverlay = true) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(
                             Modifier
@@ -184,25 +198,42 @@ fun MapScreen(
                                 .background(if (terr?.fromCache == false) SignalEmerald else SignalAmber),
                         )
                         Text(
-                            text = "${state.visibleEvents.size} meldingen · ${terr?.stats?.unitCount ?: 0} eenh.",
+                            text = "${state.visibleEvents.size} · ✓$verifiedCount",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                         )
+                        if (state.activeFilterCount > 0) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(SignalCyan.copy(alpha = 0.25f))
+                                    .clickable { viewModel.resetFilters() }
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Text(
+                                    "${state.activeFilterCount}×",
+                                    color = SignalCyan,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassIconButton(
+                        icon = if (state.searchOpen) AppIcons.Close else AppIcons.Search,
+                        contentDescription = "Zoek op kaart",
+                        darkOverlay = true,
+                        highlighted = state.searchOpen || state.mapQuery.isNotBlank(),
+                        onClick = viewModel::toggleSearchOpen,
+                    )
                     GlassIconButton(
                         icon = AppIcons.ListFeed,
                         contentDescription = "Live incidentenlijst",
                         darkOverlay = true,
                         onClick = viewModel::toggleIncidentFeed,
-                    )
-                    GlassPillButton(
-                        label = "Nieuw",
-                        selected = state.newOnly,
-                        onClick = viewModel::toggleNewOnly,
-                        darkOverlay = true,
                     )
                     GlassIconButton(
                         icon = AppIcons.Layers,
@@ -213,21 +244,118 @@ fun MapScreen(
                 }
             }
 
-            // Row 2: Live DeepStateMap terrain stats pill (Bezet / Bevrijd / Aanvalsrichtingen)
-            terr?.stats?.let { stats ->
-                if (stats.occupiedKm2 > 0 || stats.attackArrowCount > 0) {
-                    TerrainStatsStrip(stats = stats)
+            // Collapsible Live Search Bar
+            AnimatedVisibility(visible = state.searchOpen) {
+                OutlinedTextField(
+                    value = state.mapQuery,
+                    onValueChange = viewModel::setMapQuery,
+                    singleLine = true,
+                    placeholder = { Text("Zoek stad, Houthi, Taiz, Gaza, Pokrovsk…", color = Color(0xFF94A3B8), fontSize = 13.sp) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xEB060A12),
+                        unfocusedContainerColor = Color(0xE0060A12),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = SignalCyan,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                    ),
+                )
+            }
+
+            // Measure mode active banner
+            if (state.measureMode) {
+                val msg = when {
+                    state.measureDistanceKm != null -> String.format(
+                        Locale("nl"),
+                        "Afstand: %.0f km · %.0f zeemijl (tik om opnieuw te meten)",
+                        state.measureDistanceKm,
+                        state.measureDistanceKm!! / 1.852,
+                    )
+                    state.measurePointCount == 1 -> "Tik op het 2e punt op de kaart…"
+                    else -> "Meetmodus: tik op 2 punten (bijv. Sanaa → Rode Zee)"
+                }
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xEE1A1400))
+                        .border(1.dp, Color(0xFFFACC15).copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(AppIcons.Ruler, contentDescription = null, tint = Color(0xFFFACC15), modifier = Modifier.size(14.dp))
+                    Text(msg, color = Color(0xFFFEF08A), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                    Text(
+                        "Sluit",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { viewModel.toggleMeasureMode() },
+                    )
+                }
+            } else if (!state.searchOpen && state.breakingAlert != null) {
+                // Live breaking alert ticker (1-tap fly to latest strike/maritime event)
+                val alert = state.breakingAlert!!
+                val alertColor = parseColor(alert.type.hexColor)
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xEB090508))
+                        .border(1.dp, alertColor.copy(alpha = 0.72f), RoundedCornerShape(999.dp))
+                        .clickable { viewModel.flyToEvent(alert) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(alertColor))
+                    Text(
+                        text = if (alert.isXSource) "𝕏 ${alert.placeName.uppercase()}" else alert.placeName.uppercase(),
+                        color = alertColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = alert.title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        RelativeTime.formatDutch(alert.publishedAtMillis),
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 9.5.sp,
+                    )
                 }
             }
 
-            // Row 3: Region jump selector (incl. zoomed Donbas & Koersk frontlines)
+            // DeepState stats strip when viewing Ukraine/Donbas/Kursk
+            val isUkraineView = state.region == MapRegion.UKRAINE || state.region == MapRegion.DONBAS || state.region == MapRegion.KURSK
+            if (isUkraineView) {
+                terr?.stats?.let { stats ->
+                    if (stats.occupiedKm2 > 0 || stats.attackArrowCount > 0) {
+                        TerrainStatsStrip(stats = stats)
+                    }
+                }
+            }
+
+            // Row 3: Region Quick-Jumps WITH live incident counts
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(MapRegion.entries, key = { it.name }) { region ->
+                    val count = state.regionCounts[region] ?: 0
+                    val label = if (count > 0 && region != MapRegion.WORLD) "${region.labelNl} $count" else region.labelNl
                     GlassPillButton(
-                        label = region.labelNl,
+                        label = label,
                         selected = state.region == region,
                         onClick = { viewModel.setRegion(region) },
                         darkOverlay = true,
@@ -235,34 +363,76 @@ fun MapScreen(
                 }
             }
 
-            // Row 4: Tactical incident filter pills (Raket, Drone, Beschieting, Offensief, Defensief, ...)
+            // Row 4: Perfected tactical filter bar (Time Window + Quality/X + Event Types)
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                item(key = "all") {
-                    MapFilterChip(
-                        label = "Alle",
-                        dotColor = SignalCyan,
-                        selected = state.selectedEventTypes.isEmpty(),
-                        onClick = { viewModel.toggleEventType(null) },
+                items(MapTimeWindow.entries, key = { "tw-${it.name}" }) { tw ->
+                    CompactToggleChip(
+                        label = tw.labelNl,
+                        selected = state.timeWindow == tw,
+                        accent = SignalCyan,
+                        onClick = { viewModel.setTimeWindow(tw) },
+                    )
+                }
+                item(key = "kinetic") {
+                    CompactToggleChip(
+                        label = "Kinetisch",
+                        selected = state.kineticOnly,
+                        accent = SignalRed,
+                        onClick = viewModel::toggleKineticOnly,
+                    )
+                }
+                item(key = "verified") {
+                    CompactToggleChip(
+                        label = "✓ Bevestigd",
+                        selected = state.verifiedOnly,
+                        accent = SignalEmerald,
+                        onClick = viewModel::toggleVerifiedOnly,
+                    )
+                }
+                item(key = "x-only") {
+                    CompactToggleChip(
+                        label = "𝕏 Arab. Zenders",
+                        selected = state.xSourcesOnly,
+                        accent = SignalAmber,
+                        onClick = viewModel::toggleXSourcesOnly,
+                    )
+                }
+                item(key = "new-only") {
+                    CompactToggleChip(
+                        label = "Nieuw",
+                        selected = state.newOnly,
+                        accent = SignalCyan,
+                        onClick = viewModel::toggleNewOnly,
                     )
                 }
                 items(
-                    EventType.entries.filter { it != EventType.NEWS && it != EventType.FRONTLINE },
+                    EventType.entries.filter { it != EventType.NEWS },
                     key = { it.name },
                 ) { type ->
                     MapFilterChip(
                         label = type.labelNl,
-                        dotColor = parseEventColor(type.hexColor),
+                        dotColor = parseColor(type.hexColor),
                         selected = type in state.selectedEventTypes,
                         onClick = { viewModel.toggleEventType(type) },
                     )
                 }
+                if (state.activeFilterCount > 0) {
+                    item(key = "reset") {
+                        CompactToggleChip(
+                            label = "Reset",
+                            selected = true,
+                            accent = Color(0xFF94A3B8),
+                            onClick = viewModel::resetFilters,
+                        )
+                    }
+                }
             }
         }
 
-        // Right-side compact control rail
+        // Right-side compact tactical rail
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -272,9 +442,17 @@ fun MapScreen(
         ) {
             GlassIconButton(
                 icon = AppIcons.Target,
-                contentDescription = "Centreer frontlinie",
+                contentDescription = "Centreer regio",
                 darkOverlay = true,
                 onClick = viewModel::resetCamera,
+            )
+            GlassIconButton(
+                icon = AppIcons.Ruler,
+                contentDescription = "Meet afstand (km & zeemijl)",
+                darkOverlay = true,
+                highlighted = state.measureMode,
+                highlightColor = Color(0xFFFACC15),
+                onClick = viewModel::toggleMeasureMode,
             )
             GlassIconButton(
                 icon = AppIcons.Cube3d,
@@ -309,18 +487,16 @@ fun MapScreen(
             radius = 20.dp,
             darkOverlay = true,
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                // Compact color legend
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LegendDot(Color(0xFFEF4444), "Bezet")
-                    LegendDot(Color(0xFF10B981), "Bevrijd")
-                    LegendDot(Color(0xFFFBBF24), "Betwist")
-                    LegendDot(Color(0xFFFF3B30), "Aanval")
-                    LegendDot(Color(0xFF991B1B), "Eenheid")
+                    item { LegendDot(Color(0xFFEF4444), "Bezet/Conflict") }
+                    item { LegendDot(Color(0xFF10B981), "Bevrijd/✓") }
+                    item { LegendDot(Color(0xFFFB923C), "Frontboog") }
+                    item { LegendDot(Color(0xFF22D3EE), "Corridor") }
+                    item { LegendDot(Color(0xFFFACC15), "Aanval") }
                 }
 
                 Row(
@@ -349,7 +525,7 @@ fun MapScreen(
                                 )
                             }
                             Text(
-                                "${terr?.source ?: "DeepStateMap"} · ${terr?.datetimeLabel ?: "Laden…"}",
+                                "${terr?.source ?: "DeepStateMap"} + Arab. X/RSS · ${terr?.datetimeLabel ?: "Laden…"}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White,
                                 maxLines = 1,
@@ -358,7 +534,7 @@ fun MapScreen(
                         }
                         if ((terr?.fetchedAtMillis ?: 0L) > 0L) {
                             Text(
-                                "Opgehaald ${formatTimestamp(terr!!.fetchedAtMillis)}",
+                                "Laatste update ${formatTimestamp(terr!!.fetchedAtMillis)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = Color(0xFFCBD5E1),
                             )
@@ -370,9 +546,9 @@ fun MapScreen(
                     } else {
                         GlassIconButton(
                             icon = AppIcons.Refresh,
-                            contentDescription = "Ververs frontlinie",
+                            contentDescription = "Ververs kaart & live feeds",
                             darkOverlay = true,
-                            onClick = viewModel::refresh,
+                            onClick = { viewModel.refresh(forceNews = true) },
                         )
                     }
                 }
@@ -431,7 +607,7 @@ fun MapScreen(
         }
     }
 
-    // Liveuamap-style Chronological Incident Feed Sheet
+    // Liveuamap-style Chronological Incident Feed Sheet (viewport-synced!)
     if (isVisible && state.incidentFeedOpen) {
         ModalBottomSheet(
             onDismissRequest = viewModel::toggleIncidentFeed,
@@ -439,7 +615,14 @@ fun MapScreen(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             IncidentFeedSheet(
-                events = state.visibleEvents,
+                events = state.feedEvents,
+                totalCount = state.visibleEvents.size,
+                inViewportOnly = state.feedInViewportOnly,
+                verifiedOnly = state.verifiedOnly,
+                xSourcesOnly = state.xSourcesOnly,
+                onToggleViewport = viewModel::toggleFeedInViewport,
+                onToggleVerified = viewModel::toggleVerifiedOnly,
+                onToggleXOnly = viewModel::toggleXSourcesOnly,
                 onSelectEvent = viewModel::flyToEvent,
             )
         }
@@ -456,9 +639,12 @@ fun MapScreen(
                 state = state,
                 onStyle = viewModel::setStyle,
                 onToggleTerritory = viewModel::toggleTerritory,
+                onToggleMeZones = viewModel::toggleMeZones,
+                onToggleCorridors = viewModel::toggleCorridors,
                 onToggleAttacks = viewModel::toggleAttacks,
                 onToggleUnits = viewModel::toggleUnits,
                 onToggleEvents = viewModel::toggleEvents,
+                onToggleHideGeneric = viewModel::toggleHideGenericNews,
                 onToggleHeatmap = viewModel::toggleHeatmap,
                 onToggleClustering = viewModel::toggleClustering,
                 onToggleAutoRefresh = viewModel::toggleAutoRefresh,
@@ -470,6 +656,7 @@ fun MapScreen(
     // Incident Event Sheet
     val event = state.translatedSelectedEvent ?: state.selectedEvent
     val unit = state.selectedUnit
+    val area = state.selectedArea
     if (isVisible && event != null) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.selectEvent(null) },
@@ -480,7 +667,9 @@ fun MapScreen(
                 event = event,
                 showOriginal = showOriginal,
                 rangeRingsKm = state.rangeRingsKm,
+                translatorState = translatorState,
                 onToggleOriginal = { showOriginal = !showOriginal },
+                onDownloadArabic = viewModel::downloadArabicAndTranslateSelected,
                 onToggleRing = viewModel::toggleRangeRing,
             )
         }
@@ -492,9 +681,9 @@ fun MapScreen(
         ) {
             UnitDetailSheet(unit = unit)
         }
-    } else if (isVisible && !state.selectedTerritoryName.isNullOrBlank()) {
+    } else if (isVisible && area != null) {
         ModalBottomSheet(
-            onDismissRequest = { viewModel.selectTerritory(null) },
+            onDismissRequest = { viewModel.selectArea(null) },
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
@@ -504,9 +693,11 @@ fun MapScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(state.selectedTerritoryName.orEmpty(), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-                Text("Bron: ${terr?.source ?: "DeepStateMap"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Laatst bijgewerkt: ${terr?.datetimeLabel ?: "onbekend"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(area.name, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+                if (area.description.isNotBlank()) {
+                    Text(area.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Text("Bron: ${area.source}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -526,14 +717,12 @@ private fun TerrainStatsStrip(stats: TerrainStats) {
             } else ""
             StatBadge("Bezet", "${formatKm2(stats.occupiedKm2)} km²$delta", SignalRed)
         }
-        item {
-            StatBadge("Bevrijd", "${formatKm2(stats.liberatedKm2)} km²", SignalEmerald)
-        }
+        item { StatBadge("Bevrijd", "${formatKm2(stats.liberatedKm2)} km²", SignalEmerald) }
         if (stats.contestedKm2 > 0.5) {
             item { StatBadge("Betwist", "${formatKm2(stats.contestedKm2)} km²", SignalAmber) }
         }
         if (stats.attackArrowCount > 0) {
-            item { StatBadge("Aanvalsrichtingen", "${stats.attackArrowCount}", Color(0xFFFACC15)) }
+            item { StatBadge("Aanvalspijlen", "${stats.attackArrowCount}", Color(0xFFFACC15)) }
         }
     }
 }
@@ -547,20 +736,11 @@ private fun StatBadge(label: String, value: String, color: Color) {
             .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(color))
-        Text(
-            "$label: ",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFFCBD5E1),
-        )
-        Text(
-            value,
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-        )
+        Text("$label: ", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5E1))
+        Text(value, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = Color.White, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -573,67 +753,89 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun MapFilterChip(
-    label: String,
-    dotColor: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
+private fun CompactToggleChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) dotColor.copy(alpha = 0.32f) else Color(0xE8060A12))
-            .border(
-                1.dp,
-                if (selected) dotColor else Color.White.copy(alpha = 0.22f),
-                RoundedCornerShape(999.dp),
-            )
+            .background(if (selected) accent.copy(alpha = 0.30f) else Color(0xE8060A12))
+            .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 9.dp, vertical = 5.dp),
     ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
+            color = if (selected) Color.White else Color(0xFFE2E8F0),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }
 }
 
 @Composable
+private fun MapFilterChip(label: String, dotColor: Color, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) dotColor.copy(alpha = 0.32f) else Color(0xE8060A12))
+            .border(1.dp, if (selected) dotColor else Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+    }
+}
+
+@Composable
 private fun IncidentFeedSheet(
     events: List<MapEvent>,
+    totalCount: Int,
+    inViewportOnly: Boolean,
+    verifiedOnly: Boolean,
+    xSourcesOnly: Boolean,
+    onToggleViewport: () -> Unit,
+    onToggleVerified: () -> Unit,
+    onToggleXOnly: () -> Unit,
     onSelectEvent: (MapEvent) -> Unit,
 ) {
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "Live incidenten (${events.size})",
+            "Live incidenten (${events.size}${if (inViewportOnly) "/$totalCount" else ""})",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Text(
-            "Tik op een melding om direct naar die locatie te vliegen.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            item {
+                GlassPillButton(label = "In beeld", selected = inViewportOnly, onClick = onToggleViewport)
+            }
+            item {
+                GlassPillButton(label = "✓ Bevestigd", selected = verifiedOnly, onClick = onToggleVerified)
+            }
+            item {
+                GlassPillButton(label = "𝕏 Arab. Zenders", selected = xSourcesOnly, onClick = onToggleXOnly)
+            }
+        }
         if (events.isEmpty()) {
-            Text("Geen incidenten binnen de huidige filter.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (inViewportOnly) "Geen meldingen in het huidige kaartbeeld." else "Geen incidenten binnen de huidige filter.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(24.dp))
         } else {
             LazyColumn(
-                modifier = Modifier.height(420.dp),
+                modifier = Modifier.height(440.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(events, key = { it.id }) { event ->
-                    val badgeColor = parseEventColor(event.type.hexColor)
+                    val badgeColor = parseColor(event.type.hexColor)
+                    val relColor = parseColor(event.reliabilityLevel.hexColor)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -647,24 +849,22 @@ private fun IncidentFeedSheet(
                     ) {
                         Box(
                             Modifier
-                                .padding(top = 3.dp)
-                                .size(10.dp)
+                                .padding(top = 4.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(badgeColor),
                         )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    event.type.labelNl.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeColor,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    "· ${event.placeName} · ${RelativeTime.formatDutch(event.publishedAtMillis)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(event.type.labelNl.uppercase(), style = MaterialTheme.typography.labelSmall, color = badgeColor, fontWeight = FontWeight.Bold)
+                                if (event.isXSource) {
+                                    SmallTag("𝕏", SignalAmber)
+                                }
+                                if (event.isVerified) {
+                                    SmallTag("✓ ${event.reliabilityScore}%", relColor)
+                                } else {
+                                    SmallTag("${event.reliabilityScore}%", relColor)
+                                }
                             }
                             Text(
                                 event.title,
@@ -675,9 +875,12 @@ private fun IncidentFeedSheet(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                event.source + if (event.corroborationCount > 1) " · ✓${event.corroborationCount} bronnen" else "",
+                                "${event.placeName} (${event.precision.labelNl}) · ${RelativeTime.formatDutch(event.publishedAtMillis)} · ${event.source}" +
+                                    if (event.sourceLanguage == "ar" && !event.translated) " · AR" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -689,13 +892,28 @@ private fun IncidentFeedSheet(
 }
 
 @Composable
+private fun SmallTag(text: String, color: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(color.copy(alpha = 0.2f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(text, color = color, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun MapLayersSheet(
     state: MapUiState,
     onStyle: (MapStyleId) -> Unit,
     onToggleTerritory: () -> Unit,
+    onToggleMeZones: () -> Unit,
+    onToggleCorridors: () -> Unit,
     onToggleAttacks: () -> Unit,
     onToggleUnits: () -> Unit,
     onToggleEvents: () -> Unit,
+    onToggleHideGeneric: () -> Unit,
     onToggleHeatmap: () -> Unit,
     onToggleClustering: () -> Unit,
     onToggleAutoRefresh: () -> Unit,
@@ -706,7 +924,7 @@ private fun MapLayersSheet(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 8.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("Kaartlagen & stijl", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -720,14 +938,22 @@ private fun MapLayersSheet(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        Text("MIDDEN-OOSTEN & RODE ZEE", style = MaterialTheme.typography.labelSmall, color = SignalCyan, fontWeight = FontWeight.Bold)
+        LayerToggleRow("Conflictzones & frontbogen (indicatief)", state.showMeZones, onToggleMeZones)
+        LayerToggleRow("Scheepvaartcorridors (Bab al-Mandab / Hormuz)", state.showCorridors, onToggleCorridors)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+        Text("OEKRAÏNE (DEEPSTATEMAP LIVE)", style = MaterialTheme.typography.labelSmall, color = SignalCyan, fontWeight = FontWeight.Bold)
         LayerToggleRow("Terreinvlakken (bezet / bevrijd / betwist)", state.showTerritory, onToggleTerritory)
-        LayerToggleRow("Aanvalsrichtingen (DeepState pijlen)", state.showAttacks, onToggleAttacks)
-        LayerToggleRow("Militaire eenheden (DeepState posities)", state.showUnits, onToggleUnits)
+        LayerToggleRow("Aanvalsrichtingen (pijlen)", state.showAttacks, onToggleAttacks)
+        LayerToggleRow("Militaire eenheden", state.showUnits, onToggleUnits)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+        Text("INCIDENTEN & FILTER", style = MaterialTheme.typography.labelSmall, color = SignalCyan, fontWeight = FontWeight.Bold)
         LayerToggleRow("Nieuwsincidenten (tactische iconen)", state.showEvents, onToggleEvents)
+        LayerToggleRow("Verberg algemene niet-oorlogsberichten", state.hideGenericNews, onToggleHideGeneric)
         LayerToggleRow("GPU-clustering op uitzoomniveau", state.clusterEnabled, onToggleClustering)
         LayerToggleRow("Intensiteits-heatmap", state.showHeatmap, onToggleHeatmap)
         LayerToggleRow("3D tactische perspectiefhoek", state.tilt3d, onToggleTilt3d)
-        LayerToggleRow("Live auto-verversen (elke 5 min)", state.autoRefresh, onToggleAutoRefresh)
+        LayerToggleRow("Live auto-verversen (elke 3 min)", state.autoRefresh, onToggleAutoRefresh)
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -742,7 +968,7 @@ private fun LayerToggleRow(label: String, checked: Boolean, onToggle: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = { onToggle() })
     }
 }
@@ -750,9 +976,7 @@ private fun LayerToggleRow(label: String, checked: Boolean, onToggle: () -> Unit
 @Composable
 private fun UnitDetailSheet(unit: MapUnit) {
     val context = LocalContext.current
-    val coords = remember(unit.lat, unit.lon) {
-        String.format(Locale.US, "%.4f, %.4f", unit.lat, unit.lon)
-    }
+    val coords = remember(unit.lat, unit.lon) { String.format(Locale.US, "%.4f, %.4f", unit.lat, unit.lon) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -798,16 +1022,18 @@ private fun EventSheet(
     event: MapEvent,
     showOriginal: Boolean,
     rangeRingsKm: List<Int>,
+    translatorState: TranslatorState,
     onToggleOriginal: () -> Unit,
+    onDownloadArabic: () -> Unit,
     onToggleRing: (Int) -> Unit,
 ) {
     val context = LocalContext.current
     val title = if (showOriginal) event.originalTitle else event.title
     val summary = if (showOriginal) event.originalSummary else event.summary
-    val badgeColor = parseEventColor(event.type.hexColor)
-    val coordsText = remember(event.lat, event.lon) {
-        String.format(Locale.US, "%.4f, %.4f", event.lat, event.lon)
-    }
+    val badgeColor = parseColor(event.type.hexColor)
+    val relColor = parseColor(event.reliabilityLevel.hexColor)
+    val coordsText = remember(event.lat, event.lon) { String.format(Locale.US, "%.4f, %.4f", event.lat, event.lon) }
+    val hasArabicModel = "ar" in translatorState.downloadedLanguages
 
     Column(
         Modifier
@@ -816,22 +1042,70 @@ private fun EventSheet(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(badgeColor.copy(alpha = 0.20f))
                     .border(1.dp, badgeColor.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
             ) {
                 Text(event.type.labelNl.uppercase(), color = badgeColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }
+            if (event.isXSource) {
+                SmallTag("𝕏 BREAKING", SignalAmber)
+            }
             if (event.corroborationCount > 1) {
-                Text("✓ ${event.corroborationCount} bronnen", style = MaterialTheme.typography.labelMedium, color = SignalEmerald, fontWeight = FontWeight.SemiBold)
+                SmallTag("✓ ${event.corroborationCount} bronnen", SignalEmerald)
             }
         }
+
         Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-        Text("${event.source} · ${event.placeName} · ${RelativeTime.formatDutch(event.publishedAtMillis)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "${event.source} · ${event.placeName} · ${RelativeTime.formatDutch(event.publishedAtMillis)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        // Reliability & Precision Card
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.ShieldCheck, contentDescription = null, tint = relColor, modifier = Modifier.size(15.dp))
+                    Text(
+                        "${event.reliabilityLevel.labelNl} · ${event.sourceTier.labelNl}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    "${event.reliabilityScore}/100",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = relColor,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { (event.reliabilityScore / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
+                color = relColor,
+                trackColor = Color.White.copy(alpha = 0.14f),
+            )
+            Text(
+                "Locatieprecisie: ${event.precision.labelNl} (±${event.precision.uncertaintyRadiusKm.toInt()} km cirkel op kaart)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
@@ -848,9 +1122,24 @@ private fun EventSheet(
             Text(coordsText, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurface)
             Icon(AppIcons.Copy, contentDescription = "Kopieer coördinaten", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+
         if (summary.isNotBlank()) {
             Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         }
+
+        if (event.sourceLanguage == "ar" && !event.translated && !hasArabicModel) {
+            GlassPillButton(
+                label = if (translatorState.status == ModelStatus.DOWNLOADING) {
+                    "Arabisch model downloaden…"
+                } else {
+                    "Download Arabisch → NL vertaling"
+                },
+                selected = false,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onDownloadArabic,
+            )
+        }
+
         if (event.translated) {
             TextButton(onClick = onToggleOriginal) {
                 Icon(AppIcons.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -858,10 +1147,11 @@ private fun EventSheet(
                 Text(if (showOriginal) "Toon Nederlandse vertaling" else "Toon originele tekst")
             }
         }
+
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-        Text("Geodesische bereikringen", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(50, 150, 300, 500).forEach { km ->
+        Text("Geodesische bereikringen (o.a. raketbereik)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(listOf(50, 150, 300, 500, 1000, 2000)) { km ->
                 GlassPillButton(label = "$km km", selected = km in rangeRingsKm, onClick = { onToggleRing(km) })
             }
         }

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.data.RssClient.Companion.readTextLimited
+import nl.newsfeed.app.data.TopicFilter
 import nl.newsfeed.app.db.AppDatabase
 import nl.newsfeed.app.db.TerritorySnapshotEntity
 import nl.newsfeed.app.db.TerritorySnapshotMeta
@@ -42,6 +43,9 @@ class MapRepository(
     private var cachedTheaterFeatures: List<GeoFeature>? = null
 
     @Volatile
+    private var cachedMeTacticalFeatures: List<GeoFeature>? = null
+
+    @Volatile
     private var cachedBaseline: TerritoryState? = null
 
     /** Metadata-only stream so timeline scrubbing never loads 24 GeoJSON blobs into RAM. */
@@ -51,10 +55,23 @@ class MapRepository(
     private fun loadTheaterFeatures(): List<GeoFeature> {
         cachedTheaterFeatures?.let { return it }
         val raw = context.assets.open("geo/theater-boundaries.geojson").bufferedReader().use { it.readText() }
-        val parsed = GeoJsonParser.parseFeatureCollection(raw, "Natural Earth").features.map {
-            it.copy(kind = "theater-boundary", status = "theater")
-        }
+        // Exclude legacy rectangular "Rode Zee theater" box; replaced by accurate sea-bounded mideast-tactical.geojson.
+        val parsed = GeoJsonParser.parseFeatureCollection(raw, "Natural Earth").features
+            .filterNot { it.name.equals("Rode Zee theater", ignoreCase = true) }
+            .map { it.copy(kind = "theater-boundary", status = "theater") }
         cachedTheaterFeatures = parsed
+        return parsed
+    }
+
+    private fun loadMiddleEastTacticalFeatures(): List<GeoFeature> {
+        cachedMeTacticalFeatures?.let { return it }
+        val parsed = try {
+            val raw = context.assets.open("geo/mideast-tactical.geojson").bufferedReader().use { it.readText() }
+            GeoJsonParser.parseFeatureCollection(raw, "OSINT-referentie").features
+        } catch (_: Exception) {
+            emptyList()
+        }
+        cachedMeTacticalFeatures = parsed
         return parsed
     }
 
@@ -62,8 +79,7 @@ class MapRepository(
         cachedBaseline?.let { return@withContext it }
         val ukraine = context.assets.open("geo/ukraine-baseline.geojson").bufferedReader().use { it.readText() }
         val ukraineParsed = GeoJsonParser.parseFeatureCollection(ukraine, "DeepStateMap")
-        val theaterFeatures = loadTheaterFeatures()
-        val features = ukraineParsed.features + theaterFeatures
+        val features = ukraineParsed.features + loadTheaterFeatures() + loadMiddleEastTacticalFeatures()
         val state = buildTerritoryState(
             snapshotId = ukraineParsed.snapshotId ?: "baseline",
             source = "DeepStateMap + Natural Earth",
@@ -84,7 +100,7 @@ class MapRepository(
         try {
             val request = Request.Builder()
                 .url(DEEPSTATE_LAST)
-                .header("User-Agent", "Mozilla/5.0 (Android) Newsfeed/2.1")
+                .header("User-Agent", "Mozilla/5.0 (Android) Newsfeed/2.2")
                 .header("Accept", "application/json")
                 .apply { previous?.etag?.let { header("If-None-Match", it) } }
                 .get()
@@ -123,7 +139,7 @@ class MapRepository(
                     source = "DeepStateMap",
                     datetimeLabel = parsed.datetimeLabel,
                     fetchedAtMillis = entity.fetchedAtMillis,
-                    features = rawFeatures,
+                    features = rawFeatures + loadMiddleEastTacticalFeatures(),
                     changedIds = diff.changedIds,
                     deltaOccupiedKm2 = diff.deltaOccupiedKm2,
                     deltaLiberatedKm2 = diff.deltaLiberatedKm2,
@@ -157,9 +173,22 @@ class MapRepository(
         val out = ArrayList<MapEvent>(articles.size / 2)
         articles.forEachIndexed { index, raw ->
             val place = places.getOrNull(index) ?: return@forEachIndexed
-            val article = annotatedById[raw.id] ?: raw
+            val combinedOriginal = "${raw.originalTitle} ${raw.originalSummary}".lowercase()
+            if (TopicFilter.isNoise(combinedOriginal)) return@forEachIndexed
 
-            // Fan out multiple events at the same city deterministically so icons never pile on top of each other.
+            val article = annotatedById[raw.id] ?: raw
+            val type = EventClassifier.classify(
+                "${article.originalTitle} ${article.title}",
+                "${article.originalSummary} ${article.summary}",
+            )
+            val reliability = SourceReliability.assess(
+                sourceName = article.source,
+                corroborationCount = article.corroborationCount,
+                precision = place.precision,
+                hasExactEventType = type != EventType.NEWS,
+            )
+
+            // Fan out multiple events at the same location deterministically so icons stay clickable.
             val occurrence = placeCounts.getOrDefault(place.name, 0)
             placeCounts[place.name] = occurrence + 1
             val (jLat, jLon) = applyRadialJitter(place.lat, place.lon, occurrence)
@@ -176,12 +205,20 @@ class MapRepository(
                 lon = jLon,
                 placeName = place.name,
                 regionId = place.regionId,
-                type = EventClassifier.classify(article.originalTitle, article.originalSummary),
+                subRegionId = place.subRegionId,
+                precision = place.precision,
+                type = type,
                 publishedAtMillis = article.publishedAtMillis,
                 corroborationCount = article.corroborationCount,
                 translated = article.translated,
                 isNewSinceVisit = lastVisitAt != null && (article.publishedAtMillis ?: 0L) > lastVisitAt,
                 clusterId = article.clusterId,
+                reliabilityScore = reliability.score,
+                reliabilityLevel = reliability.level,
+                sourceTier = reliability.tier,
+                isXSource = reliability.isXSource,
+                isVerified = reliability.isVerified,
+                sourceLanguage = article.sourceLanguage,
             )
         }
         return out.sortedByDescending { it.publishedAtMillis ?: 0L }
@@ -194,12 +231,15 @@ class MapRepository(
         fromCache: Boolean,
     ): TerritoryState {
         val parsed = GeoJsonParser.parseFeatureCollection(geojson, source)
+        val combinedFeatures = parsed.features
+            .filterNot { it.name.equals("Rode Zee theater", ignoreCase = true) } +
+            loadMiddleEastTacticalFeatures()
         return buildTerritoryState(
             snapshotId = snapshotId,
             source = source,
             datetimeLabel = datetimeLabel,
             fetchedAtMillis = fetchedAtMillis,
-            features = parsed.features,
+            features = combinedFeatures,
             changedIds = changedIds,
             deltaOccupiedKm2 = deltaOccupiedKm2,
             deltaLiberatedKm2 = deltaLiberatedKm2,
@@ -226,6 +266,10 @@ class MapRepository(
         val theaters = ArrayList<GeoFeature>()
         val unitFeatures = ArrayList<GeoFeature>()
         val units = ArrayList<MapUnit>()
+        val meZones = ArrayList<GeoFeature>()
+        val meLines = ArrayList<GeoFeature>()
+        val corridors = ArrayList<GeoFeature>()
+        val corridorLabels = ArrayList<GeoFeature>()
 
         var occKm2 = 0.0
         var libKm2 = 0.0
@@ -233,6 +277,10 @@ class MapRepository(
 
         for (f in features) {
             when {
+                f.kind == "me-zone" -> meZones.add(f)
+                f.kind == "me-line" -> meLines.add(f)
+                f.kind == "maritime-corridor" -> corridors.add(f)
+                f.kind == "corridor-label" -> corridorLabels.add(f)
                 f.kind == "theater-boundary" || f.status == "theater" -> theaters.add(f)
                 f.geometryType == "Point" || f.status == "unit" -> {
                     unitFeatures.add(f)
@@ -270,6 +318,10 @@ class MapRepository(
             changed = GeoJsonParser.toFeatureCollection(changed),
             theaters = GeoJsonParser.toFeatureCollection(theaters),
             units = GeoJsonParser.toFeatureCollection(unitFeatures),
+            meZones = GeoJsonParser.toFeatureCollection(meZones),
+            meLines = GeoJsonParser.toFeatureCollection(meLines),
+            corridors = GeoJsonParser.toFeatureCollection(corridors),
+            corridorLabels = GeoJsonParser.toFeatureCollection(corridorLabels),
         )
         val stats = TerrainStats(
             occupiedKm2 = occKm2,
@@ -306,7 +358,7 @@ class MapRepository(
             if (index == 0) return lat to lon
             val ring = (index - 1) / 8 + 1
             val angleDeg = ((index - 1) * 45.0) + (ring * 15.0)
-            val radiusDeg = 0.045 * ring
+            val radiusDeg = 0.042 * ring
             val rad = Math.toRadians(angleDeg)
             val dLat = sin(rad) * radiusDeg
             val dLon = (cos(rad) * radiusDeg) / cos(Math.toRadians(lat)).coerceAtLeast(0.25)
@@ -315,16 +367,29 @@ class MapRepository(
 
         fun buildEventsGeoJson(events: List<MapEvent>, nowMillis: Long = System.currentTimeMillis()): String {
             if (events.isEmpty()) return EMPTY_COLLECTION
-            val freshThreshold = nowMillis - 2L * 60 * 60 * 1000L
+            val freshThreshold = nowMillis - 6L * 60 * 60 * 1000L
+            val dayThreshold = nowMillis - 24L * 60 * 60 * 1000L
             val features = JSONArray()
             for (event in events) {
-                val fresh = if ((event.publishedAtMillis ?: 0L) > freshThreshold) 1 else 0
+                val ts = event.publishedAtMillis ?: 0L
+                val fresh = if (ts > freshThreshold) 1 else 0
+                val ageOpacity = when {
+                    ts <= 0L -> 0.85
+                    ts > freshThreshold -> 1.0
+                    ts > dayThreshold -> 0.88
+                    else -> 0.68
+                }
                 val weight = when {
-                    fresh == 1 && event.corroborationCount > 1 -> 1.0
-                    fresh == 1 -> 0.85
-                    event.corroborationCount > 1 -> 0.75
+                    fresh == 1 && event.isVerified -> 1.0
+                    fresh == 1 -> 0.88
+                    event.isVerified -> 0.78
                     else -> 0.45
                 }
+                val badge = buildString {
+                    if (event.isXSource) append("𝕏 ")
+                    if (event.corroborationCount > 1) append("✓${event.corroborationCount}")
+                    else if (event.isVerified) append("✓")
+                }.trim()
                 features.put(
                     JSONObject()
                         .put("type", "Feature")
@@ -336,8 +401,10 @@ class MapRepository(
                                 .put("place", event.placeName)
                                 .put("type", event.type.name)
                                 .put("icon", event.type.iconId)
-                                .put("badge", if (event.corroborationCount > 1) "✓${event.corroborationCount}" else "")
+                                .put("badge", badge)
                                 .put("fresh", fresh)
+                                .put("verified", if (event.isVerified) 1 else 0)
+                                .put("opacity", ageOpacity)
                                 .put("weight", weight)
                                 .put("color", event.type.hexColor),
                         )
@@ -353,26 +420,88 @@ class MapRepository(
         }
 
         fun buildRingsGeoJson(event: MapEvent?, ringsKm: List<Int>): String {
-            if (event == null || ringsKm.isEmpty()) return EMPTY_COLLECTION
+            if (event == null && ringsKm.isEmpty()) return EMPTY_COLLECTION
             val features = JSONArray()
-            for (km in ringsKm.sorted()) {
-                val circlePoints = Geodesic.circlePolygon(event.lat, event.lon, km.toDouble(), steps = 72)
-                val coords = JSONArray()
-                for ((lat, lon) in circlePoints) {
-                    coords.put(JSONArray().put(lon).put(lat))
-                }
+            if (event != null) {
+                // Honest location-precision uncertainty ring for the selected incident.
+                val uKm = event.precision.uncertaintyRadiusKm
+                val uPoints = Geodesic.circlePolygon(event.lat, event.lon, uKm, steps = 48)
+                val uCoords = JSONArray()
+                for ((lat, lon) in uPoints) uCoords.put(JSONArray().put(lon).put(lat))
                 features.put(
                     JSONObject()
                         .put("type", "Feature")
-                        .put("properties", JSONObject().put("km", km).put("label", "$km km"))
-                        .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)),
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("kind", "uncertainty")
+                                .put("label", "±${uKm.toInt()} km (${event.precision.labelNl})"),
+                        )
+                        .put("geometry", JSONObject().put("type", "LineString").put("coordinates", uCoords)),
                 )
-                val (nLat, nLon) = Geodesic.destination(event.lat, event.lon, 0.0, km.toDouble())
+            }
+            if (event != null) {
+                for (km in ringsKm.sorted()) {
+                    val circlePoints = Geodesic.circlePolygon(event.lat, event.lon, km.toDouble(), steps = 72)
+                    val coords = JSONArray()
+                    for ((lat, lon) in circlePoints) {
+                        coords.put(JSONArray().put(lon).put(lat))
+                    }
+                    features.put(
+                        JSONObject()
+                            .put("type", "Feature")
+                            .put("properties", JSONObject().put("km", km).put("label", "$km km"))
+                            .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)),
+                    )
+                    val (nLat, nLon) = Geodesic.destination(event.lat, event.lon, 0.0, km.toDouble())
+                    features.put(
+                        JSONObject()
+                            .put("type", "Feature")
+                            .put("properties", JSONObject().put("km", km).put("ringLabel", "$km km"))
+                            .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(nLon).put(nLat))),
+                    )
+                }
+            }
+            return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+        }
+
+        fun buildMeasureGeoJson(points: List<Pair<Double, Double>>): String {
+            if (points.isEmpty()) return EMPTY_COLLECTION
+            val features = JSONArray()
+            points.forEachIndexed { idx, (lat, lon) ->
                 features.put(
                     JSONObject()
                         .put("type", "Feature")
-                        .put("properties", JSONObject().put("km", km).put("ringLabel", "$km km"))
-                        .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(nLon).put(nLat))),
+                        .put("properties", JSONObject().put("kind", "measure-pt").put("idx", idx + 1))
+                        .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(lon).put(lat))),
+                )
+            }
+            if (points.size >= 2) {
+                val (lat1, lon1) = points[0]
+                val (lat2, lon2) = points[1]
+                val km = Geodesic.haversineKm(lat1, lon1, lat2, lon2)
+                val nm = km / 1.852
+                val line = JSONArray()
+                    .put(JSONArray().put(lon1).put(lat1))
+                    .put(JSONArray().put(lon2).put(lat2))
+                features.put(
+                    JSONObject()
+                        .put("type", "Feature")
+                        .put("properties", JSONObject().put("kind", "measure-line"))
+                        .put("geometry", JSONObject().put("type", "LineString").put("coordinates", line)),
+                )
+                val midLat = (lat1 + lat2) / 2.0
+                val midLon = (lon1 + lon2) / 2.0
+                features.put(
+                    JSONObject()
+                        .put("type", "Feature")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("kind", "measure-label")
+                                .put("measureLabel", String.format(java.util.Locale.US, "%.0f km · %.0f nm", km, nm)),
+                        )
+                        .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(midLon).put(midLat))),
                 )
             }
             return JSONObject().put("type", "FeatureCollection").put("features", features).toString()

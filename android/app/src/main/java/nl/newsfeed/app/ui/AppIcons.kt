@@ -245,4 +245,28 @@ object AppIcons {
             fillPath("M12 10.7 C12.72 10.7 13.3 11.28 13.3 12 C13.3 12.72 12.72 13.3 12 13.3 C11.28 13.3 10.7 12.72 10.7 12 C10.7 11.28 11.28 10.7 12 10.7 Z")
         }
     }
+
+    val Ruler: ImageVector by lazy {
+        icon("Ruler") {
+            strokePath("M3 17 L17 3 L21 7 L7 21 Z")
+            strokePath("M9 11 L11 13")
+            strokePath("M12 8 L14 10")
+            strokePath("M6 14 L8 16")
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        icon("Close") {
+            strokePath("M6 6 L18 18")
+            strokePath("M18 6 L6 18")
+        }
+    }
+
+    val ShieldCheck: ImageVector by lazy {
+        icon("ShieldCheck") {
+            strokePath("M12 3 L19 6 V11 C19 15.8 16 19.6 12 21 C8 19.6 5 15.8 5 11 V6 Z")
+            strokePath("M8.8 12.2 L11 14.4 L15.4 9.8")
+        }
+    }
 }
+

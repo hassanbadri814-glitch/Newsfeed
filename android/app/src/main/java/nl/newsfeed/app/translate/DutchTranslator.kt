@@ -64,23 +64,28 @@ class DutchTranslator(
         loaded
     }
 
-    suspend fun ensureDutchModel(): TranslatorState = downloadMutex.withLock {
+    suspend fun ensureDutchModel(): TranslatorState = ensureModel(TranslateLanguage.ENGLISH, "Engels")
+
+    suspend fun ensureArabicModel(): TranslatorState = ensureModel(TranslateLanguage.ARABIC, "Arabisch")
+
+    suspend fun ensureModel(languageTag: String, labelNl: String): TranslatorState = downloadMutex.withLock {
         withContext(Dispatchers.IO) {
+            val lang = TranslateLanguage.fromLanguageTag(languageTag) ?: TranslateLanguage.ENGLISH
             _state.value = _state.value.copy(
                 status = ModelStatus.DOWNLOADING,
-                message = "Engels → Nederlands model downloaden…",
-                progress = 0.2f,
+                message = "$labelNl → Nederlands model downloaden…",
+                progress = 0.25f,
             )
             try {
-                val english = translatorFor(TranslateLanguage.ENGLISH)
-                english.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-                _state.value = _state.value.copy(progress = 0.75f, message = "Vertaalmodellen controleren…")
+                val client = translatorFor(lang)
+                client.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+                _state.value = _state.value.copy(progress = 0.8f, message = "Vertaalmodellen controleren…")
                 val downloaded = downloadedModels()
                 cachedModels = downloaded
-                failedModelBackoff.remove(TranslateLanguage.ENGLISH)
+                failedModelBackoff.remove(lang)
                 val ready = TranslatorState(
                     status = ModelStatus.READY,
-                    message = "Vertaalmodel gereed",
+                    message = "Vertaalmodel gereed (${downloaded.sorted().joinToString()})",
                     progress = 1f,
                     downloadedLanguages = downloaded.sorted(),
                     translatedCount = _state.value.translatedCount,
@@ -93,7 +98,7 @@ class DutchTranslator(
             } catch (error: Exception) {
                 val failed = TranslatorState(
                     status = ModelStatus.ERROR,
-                    message = "Vertaalmodel downloaden mislukt: ${error.message ?: "onbekende fout"}",
+                    message = "$labelNl vertaalmodel downloaden mislukt: ${error.message ?: "onbekende fout"}",
                     progress = 0f,
                     downloadedLanguages = downloadedModels().sorted(),
                 )
@@ -102,6 +107,7 @@ class DutchTranslator(
             }
         }
     }
+
 
     fun markBatchProgress(done: Int, total: Int) {
         val now = System.currentTimeMillis()

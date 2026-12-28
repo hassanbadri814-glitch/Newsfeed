@@ -68,6 +68,9 @@ object GeoJsonParser {
             sb.append(",\"fill\":").append(JSONObject.quote(feature.fill))
             sb.append(",\"source\":").append(JSONObject.quote(feature.source))
             sb.append(",\"kind\":").append(JSONObject.quote(feature.kind))
+            if (feature.kind == "corridor-label") {
+                sb.append(",\"label\":").append(JSONObject.quote(feature.name))
+            }
             if (feature.description.isNotBlank()) {
                 sb.append(",\"description\":").append(JSONObject.quote(feature.description))
             }

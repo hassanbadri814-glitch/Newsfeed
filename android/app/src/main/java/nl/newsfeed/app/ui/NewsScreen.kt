@@ -332,6 +332,7 @@ private fun NewsHomeScreen(
             themeMode = themeMode,
             onSetThemeMode = onSetThemeMode,
             onRetryModel = { onIntent(NewsIntent.RetryTranslationModel) },
+            onDownloadArabic = { onIntent(NewsIntent.DownloadArabicModel) },
             onDismiss = { onIntent(NewsIntent.ToggleSources) },
         )
     }

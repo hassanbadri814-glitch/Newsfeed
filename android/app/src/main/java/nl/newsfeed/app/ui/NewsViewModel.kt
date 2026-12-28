@@ -286,6 +286,10 @@ class NewsViewModel(
                 translator.ensureDutchModel()
                 repository.translateRecent()
             }
+            NewsIntent.DownloadArabicModel -> viewModelScope.launch {
+                translator.ensureArabicModel()
+                repository.translateRecent(NewsCategory.MIDDLE_EAST, limit = 60)
+            }
             NewsIntent.ToggleBriefing -> briefingOpen.update { !it }
             NewsIntent.ToggleNewOnly -> newOnly.update { !it }
             is NewsIntent.SelectTab -> tab.value = intent.tab

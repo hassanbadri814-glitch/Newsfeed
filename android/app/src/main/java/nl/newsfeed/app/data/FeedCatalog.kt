@@ -83,7 +83,7 @@ object FeedCatalog {
             NewsCategory.WAR,
         ),
 
-        // Midden-Oosten
+        // Midden-Oosten — internationaal & regionaal
         FeedSource("BBC Middle East", "https://feeds.bbci.co.uk/news/world/middle_east/rss.xml", "en", NewsCategory.MIDDLE_EAST),
         FeedSource(
             "Al Jazeera Middle East",
@@ -116,6 +116,7 @@ object FeedCatalog {
             "en",
             NewsCategory.MIDDLE_EAST,
         ),
+        FeedSource("Al-Monitor", "https://www.al-monitor.com/rss", "en", NewsCategory.MIDDLE_EAST, FeedFilter.MIDDLE_EAST),
         FeedSource(
             "Times of Israel",
             "https://news.google.com/rss/search?q=site:timesofisrael.com&hl=en-US&gl=US&ceid=US:en",
@@ -129,6 +130,108 @@ object FeedCatalog {
             "https://news.google.com/rss/search?q=site:reliefweb.int+gaza+OR+syria+OR+yemen+OR+lebanon&hl=en-US&gl=US&ceid=US:en",
             "en",
             NewsCategory.MIDDLE_EAST,
+        ),
+
+        // Arabische nieuwszenders — directe realtime RSS (snelste bronnen, minuten oud)
+        FeedSource(
+            "Al Jazeera Arabic",
+            "https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f779/73d0e1b4-532f-45ef-b135-bfdff8b8cab9",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.MIDDLE_EAST,
+        ),
+        FeedSource("Sky News Arabia", "https://www.skynewsarabia.com/rss", "ar", NewsCategory.MIDDLE_EAST, FeedFilter.MIDDLE_EAST),
+        FeedSource("Asharq News", "https://asharq.com/rss.xml", "ar", NewsCategory.MIDDLE_EAST, FeedFilter.MIDDLE_EAST),
+        FeedSource("BBC Arabic", "https://feeds.bbci.co.uk/arabic/rss.xml", "ar", NewsCategory.MIDDLE_EAST, FeedFilter.MIDDLE_EAST),
+        FeedSource("France 24 Arabic", "https://www.france24.com/ar/rss", "ar", NewsCategory.MIDDLE_EAST, FeedFilter.MIDDLE_EAST),
+        FeedSource("DW Arabic", "https://rss.dw.com/xml/rss-ar-all", "ar", NewsCategory.MIDDLE_EAST, FeedFilter.MIDDLE_EAST),
+        FeedSource(
+            "Al Hadath / Al Arabiya",
+            "https://news.google.com/rss/search?q=(site:alhadath.net+OR+site:alarabiya.net)+(%D8%A7%D9%84%D9%8A%D9%85%D9%86+OR+%D8%A7%D9%84%D8%AD%D9%88%D8%AB%D9%8A+OR+%D8%BA%D8%B2%D8%A9+OR+%D9%84%D8%A8%D9%86%D8%A7%D9%86+OR+%D8%B3%D9%88%D8%B1%D9%8A%D8%A7+OR+%D8%A5%D9%8A%D8%B1%D8%A7%D9%86)&hl=ar&gl=SA&ceid=SA:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.MIDDLE_EAST,
+        ),
+        FeedSource(
+            "ME Breaking Wire (AR)",
+            "https://news.google.com/rss/search?q=(%D8%B9%D8%A7%D8%AC%D9%84+OR+%D8%BA%D8%A7%D8%B1%D8%A9+OR+%D8%B5%D8%A7%D8%B1%D9%88%D8%AE+OR+%D9%82%D8%B5%D9%81+OR+%D9%85%D8%B3%D9%8A%D8%B1%D8%A9)+(%D8%A7%D9%84%D9%8A%D9%85%D9%86+OR+%D8%BA%D8%B2%D8%A9+OR+%D9%84%D8%A8%D9%86%D8%A7%D9%86+OR+%D8%B3%D9%88%D8%B1%D9%8A%D8%A7+OR+%D8%A5%D9%8A%D8%B1%D8%A7%D9%86+OR+%D8%A7%D9%84%D8%AD%D9%88%D8%AB%D9%8A)+when:1d&hl=ar&gl=EG&ceid=EG:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.MIDDLE_EAST,
+        ),
+
+        // X-breaking accounts van Arabische zenders (publiek geïndexeerd via Google News RSS, zonder API-sleutel)
+        FeedSource(
+            "X · Al Jazeera Breaking",
+            "https://news.google.com/rss/search?q=site:x.com/AJA_Breaking+OR+site:x.com/AJABreaking&hl=ar&gl=EG&ceid=EG:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.MIDDLE_EAST,
+        ),
+        FeedSource(
+            "X · Al Hadath / Al Arabiya",
+            "https://news.google.com/rss/search?q=(site:x.com/AlHadath+OR+site:x.com/AlArabiya_Brk+OR+site:x.com/SkyNewsArabia_B)+(%D8%B9%D8%A7%D8%AC%D9%84+OR+%D8%A7%D9%84%D9%8A%D9%85%D9%86+OR+%D8%A7%D9%84%D8%AD%D9%88%D8%AB%D9%8A+OR+%D8%BA%D8%B2%D8%A9+OR+%D9%84%D8%A8%D9%86%D8%A7%D9%86)&hl=ar&gl=SA&ceid=SA:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.MIDDLE_EAST,
+        ),
+        FeedSource(
+            "X · Sky / Asharq / BBC AR",
+            "https://news.google.com/rss/search?q=(site:x.com/SkyNewsArabia_B+OR+site:x.com/AsharqNewsBrk+OR+site:x.com/AJArabic+OR+site:x.com/BBCArabic)+(%D8%B9%D8%A7%D8%AC%D9%84+OR+%D8%BA%D8%A7%D8%B1%D8%A9+OR+%D9%82%D8%B5%D9%81+OR+%D8%B5%D8%A7%D8%B1%D9%88%D8%AE+OR+%D8%A7%D9%84%D8%AD%D9%88%D8%AB%D9%8A+OR+%D8%BA%D8%B2%D8%A9+OR+%D8%B3%D9%88%D8%B1%D9%8A%D8%A7+OR+%D9%84%D8%A8%D9%86%D8%A7%D9%86)+when:3d&hl=ar&gl=AE&ceid=AE:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.MIDDLE_EAST,
+        ),
+
+        // Jemen, Houthi's & Rode Zee — toegewijde tactische bronnen
+        FeedSource(
+            "Jemen Oorlogswire (AR)",
+            "https://news.google.com/rss/search?q=(%D8%A7%D9%84%D9%8A%D9%85%D9%86+OR+%D8%A7%D9%84%D8%AD%D9%88%D8%AB%D9%8A+OR+%D8%B5%D9%86%D8%B9%D8%A7%D8%A1+OR+%D8%AA%D8%B9%D8%B2+OR+%D8%A7%D9%84%D8%AD%D8%AF%D9%8A%D8%AF%D8%A9+OR+%D9%85%D8%A3%D8%B1%D8%A8+OR+%D8%B5%D8%B9%D8%AF%D8%A9+OR+%D9%84%D8%AD%D8%AC+OR+%D8%A8%D8%A7%D8%A8+%D8%A7%D9%84%D9%85%D9%86%D8%AF%D8%A8)+(%D8%BA%D8%A7%D8%B1%D8%A9+OR+%D8%BA%D8%A7%D8%B1%D8%A7%D8%AA+OR+%D9%82%D8%B5%D9%81+OR+%D8%B5%D8%A7%D8%B1%D9%88%D8%AE+OR+%D9%85%D8%B3%D9%8A%D8%B1%D8%A9+OR+%D8%A7%D8%B4%D8%AA%D8%A8%D8%A7%D9%83%D8%A7%D8%AA+OR+%D9%87%D8%AC%D9%88%D9%85+OR+%D8%AA%D9%82%D8%AF%D9%85)+when:3d&hl=ar&gl=YE&ceid=YE:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.WAR,
+        ),
+        FeedSource(
+            "X · Jemen Frontlinie (AR)",
+            "https://news.google.com/rss/search?q=site:x.com+(%D8%A7%D9%84%D9%8A%D9%85%D9%86+OR+%D8%A7%D9%84%D8%AD%D9%88%D8%AB%D9%8A+OR+%D8%B5%D9%86%D8%B9%D8%A7%D8%A1+OR+%D8%AA%D8%B9%D8%B2+OR+%D8%A7%D9%84%D8%AD%D8%AF%D9%8A%D8%AF%D8%A9+OR+%D9%85%D8%A3%D8%B1%D8%A8+OR+%D9%84%D8%AD%D8%AC)+(%D8%BA%D8%A7%D8%B1%D8%A9+OR+%D8%BA%D8%A7%D8%B1%D8%A7%D8%AA+OR+%D9%82%D8%B5%D9%81+OR+%D8%B5%D8%A7%D8%B1%D9%88%D8%AE+OR+%D9%85%D8%B3%D9%8A%D8%B1%D8%A9+OR+%D8%A7%D8%B4%D8%AA%D8%A8%D8%A7%D9%83%D8%A7%D8%AA+OR+%D9%87%D8%AC%D9%88%D9%85+OR+%D9%85%D9%8A%D9%84%D9%8A%D8%B4%D9%8A%D8%A7)+when:3d&hl=ar&gl=SA&ceid=SA:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.WAR,
+        ),
+        FeedSource(
+            "X · Yemen OSINT (EN)",
+            "https://news.google.com/rss/search?q=site:x.com+(Yemen+OR+Houthi+OR+Sanaa+OR+Hodeidah+OR+Taiz+OR+Marib)+(strike+OR+airstrike+OR+missile+OR+drone+OR+shelling+OR+clashes)+when:3d&hl=en-US&gl=US&ceid=US:en",
+            "en",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.WAR,
+        ),
+        FeedSource(
+            "Yemen OSINT Wire (EN)",
+            "https://news.google.com/rss/search?q=(Yemen+OR+Houthi+OR+Hodeidah+OR+Sanaa+OR+Marib+OR+Taiz+OR+Saada)+(airstrike+OR+missile+OR+drone+OR+shelling+OR+strike+OR+attack)+when:7d&hl=en-US&gl=US&ceid=US:en",
+            "en",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.WAR,
+        ),
+        FeedSource(
+            "Yemen Monitor / Mareb Press",
+            "https://news.google.com/rss/search?q=(site:almashhad-alyemeni.com+OR+site:marebpress.net+OR+site:yemenmonitor.com+OR+site:aden-tm.net)+when:3d&hl=ar&gl=YE&ceid=YE:ar",
+            "ar",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.WAR,
+        ),
+        FeedSource(
+            "UKMTO Red Sea Alerts",
+            "https://news.google.com/rss/search?q=UKMTO+(%22Red+Sea%22+OR+Yemen+OR+Houthi+OR+Aden+OR+Bab)+when:14d&hl=en-US&gl=US&ceid=US:en",
+            "en",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.NONE,
+        ),
+        FeedSource(
+            "CENTCOM Wire",
+            "https://news.google.com/rss/search?q=CENTCOM+(Yemen+OR+Houthi+OR+Iran+OR+Syria+OR+Iraq)+when:7d&hl=en-US&gl=US&ceid=US:en",
+            "en",
+            NewsCategory.MIDDLE_EAST,
+            FeedFilter.NONE,
         ),
 
         // Sport

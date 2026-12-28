@@ -47,6 +47,7 @@ fun SourcesStatusSheet(
     themeMode: ThemeMode,
     onSetThemeMode: (ThemeMode) -> Unit,
     onRetryModel: () -> Unit,
+    onDownloadArabic: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val healthByName = health.associateBy { it.sourceName }
@@ -135,6 +136,11 @@ fun SourcesStatusSheet(
                 )
                 if (translatorState.status == ModelStatus.ERROR) {
                     TextButton(onClick = onRetryModel) { Text("Opnieuw proberen") }
+                }
+                if ("ar" !in translatorState.downloadedLanguages) {
+                    TextButton(onClick = onDownloadArabic) {
+                        Text("Download Arabisch → NL (voor Arabische zenders & X)")
+                    }
                 }
             }
 

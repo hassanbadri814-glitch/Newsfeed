@@ -31,10 +31,12 @@ import nl.newsfeed.app.data.FeedCatalog
 import nl.newsfeed.app.data.SourceHealth
 import nl.newsfeed.app.translate.ModelStatus
 import nl.newsfeed.app.translate.TranslatorState
+import nl.newsfeed.app.ui.theme.GlassPillButton
 import nl.newsfeed.app.ui.theme.SignalAmber
 import nl.newsfeed.app.ui.theme.SignalCyan
 import nl.newsfeed.app.ui.theme.SignalEmerald
 import nl.newsfeed.app.ui.theme.SignalRose
+import nl.newsfeed.app.ui.theme.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,6 +44,8 @@ fun SourcesStatusSheet(
     health: List<SourceHealth>,
     translatorState: TranslatorState,
     cacheCount: Int,
+    themeMode: ThemeMode,
+    onSetThemeMode: (ThemeMode) -> Unit,
     onRetryModel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -51,25 +55,65 @@ fun SourcesStatusSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Bronnen & vertaling", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Instellingen & bronnen",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            // Display & OLED Mode Switcher
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Weergave & contrast",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    "OLED gebruikt puur zwart (#000000) met helder witte titels.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeMode.entries.forEach { mode ->
+                        GlassPillButton(
+                            label = mode.labelNl,
+                            selected = themeMode == mode,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSetThemeMode(mode) },
+                        )
+                    }
+                }
+            }
 
             Column(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("Vertaalengine (on-device ML Kit)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Vertaalengine (on-device ML Kit)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Text(
                     translatorState.message.ifBlank { "Nog geen status" },
                     style = MaterialTheme.typography.bodySmall,
@@ -94,17 +138,21 @@ fun SourcesStatusSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Bronstatus", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Bronstatus",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Text(
                     "$okCount/${FeedCatalog.sources.size} actief",
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = SignalEmerald,
+                    color = MaterialTheme.colorScheme.tertiary,
                 )
             }
 
@@ -124,7 +172,12 @@ fun SourcesStatusSheet(
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
                     Column(Modifier.weight(1f)) {
-                        Text(source.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            source.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         Text(
                             "${source.category.labelNl} · ${item?.lastItemCount ?: 0} items · ${item?.lastDurationMs ?: 0} ms",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -134,7 +187,7 @@ fun SourcesStatusSheet(
                             Text(
                                 item?.lastError.orEmpty(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SignalRose,
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                     }

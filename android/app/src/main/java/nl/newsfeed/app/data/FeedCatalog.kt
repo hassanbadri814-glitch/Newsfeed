@@ -64,7 +64,21 @@ object FeedCatalog {
         ),
         FeedSource(
             "Conflict Wire",
-            "https://news.google.com/rss/search?q=ukraine+frontline+OR+airstrike+OR+offensive&hl=en-US&gl=US&ceid=US:en",
+            "https://news.google.com/rss/search?q=ukraine+frontline+OR+airstrike+OR+offensive+OR+shelling&hl=en-US&gl=US&ceid=US:en",
+            "en",
+            NewsCategory.WAR,
+        ),
+        FeedSource("Defense Blog", "https://defence-blog.com/feed/", "en", NewsCategory.WAR),
+        FeedSource("Naval News", "https://www.navalnews.com/feed/", "en", NewsCategory.WAR),
+        FeedSource(
+            "UK Defence Intel",
+            "https://news.google.com/rss/search?q=%22Defence+Intelligence%22+ukraine&hl=en-GB&gl=GB&ceid=GB:en",
+            "en",
+            NewsCategory.WAR,
+        ),
+        FeedSource(
+            "Frontline OSINT",
+            "https://news.google.com/rss/search?q=pokrovsk+OR+kurakhove+OR+kursk+OR+kharkiv+shelling+OR+missile+OR+drone&hl=en-US&gl=US&ceid=US:en",
             "en",
             NewsCategory.WAR,
         ),

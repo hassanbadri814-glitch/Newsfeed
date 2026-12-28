@@ -5,8 +5,10 @@ import nl.newsfeed.app.data.ArticleDeduplicator
 import nl.newsfeed.app.data.FeedParser
 import nl.newsfeed.app.data.HtmlText
 import nl.newsfeed.app.intel.StoryClusterer
+import nl.newsfeed.app.map.EventClassifier
 import nl.newsfeed.app.map.EventType
 import nl.newsfeed.app.map.Gazetteer
+import nl.newsfeed.app.map.GeoJsonParser
 import nl.newsfeed.app.map.MapEvent
 import nl.newsfeed.app.map.MapRepository
 import org.json.JSONObject
@@ -65,16 +67,51 @@ class AuditRegressionTest {
     }
 
     @Test
-    fun gazetteerAvoidsSubstringFalsePositives() {
+    fun gazetteerAvoidsSubstringFalsePositivesAndCoversFrontline() {
         assertThat(Gazetteer.locate("Een waar mirakel in de sport")).isNull()
-        assertThat(Gazetteer.locate("Overleg over situatie in Irak")).isNotNull()
         assertThat(Gazetteer.locate("Overleg over situatie in Irak")?.name).isEqualTo("Baghdad")
+        assertThat(Gazetteer.locate("Heavy shelling near Pokrovsk")?.name).isEqualTo("Pokrovsk")
+        assertThat(Gazetteer.locate("Fighting reported in Sudzha")?.name).isEqualTo("Sudzha")
     }
 
     @Test
     fun zeroAllocJaccardMatchesExpectedScore() {
         val score = StoryClusterer.jaccard(setOf("kyiv", "drone", "strike"), setOf("kyiv", "strike", "night"))
         assertThat(score).isWithin(0.001).of(0.5)
+    }
+
+    @Test
+    fun tacticalEventClassifierDistinguishesDroneDefenseOffensive() {
+        assertThat(EventClassifier.classify("Shahed drone attack hits Odesa", "")).isEqualTo(EventType.DRONE)
+        assertThat(EventClassifier.classify("Air defense shot down 12 missiles", "")).isEqualTo(EventType.DEFENSE)
+        assertThat(EventClassifier.classify("Ukrainian offensive advances near Kursk", "")).isEqualTo(EventType.OFFENSIVE)
+        assertThat(EventClassifier.classify("Artillery shelling reported near Kurakhove", "")).isEqualTo(EventType.SHELLING)
+    }
+
+    @Test
+    fun deepStateStatusesLabelsAndAreaAreParsedAccurately() {
+        val sample = """
+            {"id":1,"datetime":"28.12 o 22:00","map":{"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{"name":"ОРДЛО /// CADR and CALR /// geoJSON.territories.ordlo"},
+               "geometry":{"type":"Polygon","coordinates":[[[37.0,48.0,0],[38.0,48.0,0],[38.0,49.0,0],[37.0,49.0,0],[37.0,48.0,0]]]}},
+              {"type":"Feature","properties":{"name":"Напрямок удару /// Direction of attack /// geoJSON.status.attack_direction"},
+               "geometry":{"type":"Polygon","coordinates":[[[37.1,48.1,0],[37.2,48.1,0],[37.2,48.2,0],[37.1,48.1,0]]]}},
+              {"type":"Feature","properties":{"name":"Звільнено /// Liberated /// geoJSON.status.dismissed"},
+               "geometry":{"type":"Polygon","coordinates":[[[36.0,49.0,0],[36.1,49.0,0],[36.1,49.1,0],[36.0,49.0,0]]]}},
+              {"type":"Feature","properties":{"name":"Крейсер Москва /// Russian cruiser Moskva /// geoJSON.moskow_cruiser"},
+               "geometry":{"type":"Point","coordinates":[30.92,45.18,0]}}
+            ]}}
+        """.trimIndent()
+        val parsed = GeoJsonParser.parseDeepState(sample)
+        assertThat(parsed.features).hasSize(4)
+        assertThat(parsed.features[0].status).isEqualTo("occupied")
+        assertThat(parsed.features[0].name).isEqualTo("ORDLO (bezet sinds 2014)")
+        assertThat(parsed.features[0].areaKm2).isGreaterThan(5000.0)
+        assertThat(parsed.features[0].coordinatesJson).doesNotContain(",0]")
+        assertThat(parsed.features[1].status).isEqualTo("attack")
+        assertThat(parsed.features[2].status).isEqualTo("liberated")
+        assertThat(parsed.features[3].status).isEqualTo("unit")
+        assertThat(parsed.features[3].lat).isWithin(0.01).of(45.18)
     }
 
     @Test
@@ -100,12 +137,11 @@ class AuditRegressionTest {
         )
         val eventsJson = JSONObject(MapRepository.buildEventsGeoJson(listOf(event)))
         assertThat(eventsJson.getJSONArray("features").length()).isEqualTo(1)
-        assertThat(
-            eventsJson.getJSONArray("features").getJSONObject(0).getJSONObject("properties").getString("badge"),
-        ).isEqualTo("✓3")
+        val props = eventsJson.getJSONArray("features").getJSONObject(0).getJSONObject("properties")
+        assertThat(props.getString("badge")).isEqualTo("✓3")
+        assertThat(props.getString("icon")).isEqualTo("icon-airstrike")
 
         val ringsJson = JSONObject(MapRepository.buildRingsGeoJson(event, listOf(50, 150)))
-        // 2 rings * (1 LineString + 1 north label Point) = 4 features
         assertThat(ringsJson.getJSONArray("features").length()).isEqualTo(4)
     }
 }

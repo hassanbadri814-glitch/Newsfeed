@@ -220,4 +220,29 @@ object AppIcons {
             strokePath("M5 15 V4 H15")
         }
     }
+
+    val Moon: ImageVector by lazy {
+        icon("Moon") {
+            strokePath("M20 14.5 C18.5 18.2 14.7 20.5 10.6 19.9 C6.5 19.3 3.5 15.8 3.6 11.7 C3.7 7.6 6.8 4.2 10.9 3.8 C9.1 5.9 8.7 9 10.2 11.5 C11.7 14 14.8 15.2 17.6 14.4 Z")
+        }
+    }
+
+    val ListFeed: ImageVector by lazy {
+        icon("ListFeed") {
+            strokePath("M8 6 H20")
+            strokePath("M8 12 H20")
+            strokePath("M8 18 H20")
+            strokePath("M4 6 H4.1")
+            strokePath("M4 12 H4.1")
+            strokePath("M4 18 H4.1")
+        }
+    }
+
+    val Target: ImageVector by lazy {
+        icon("Target") {
+            strokePath("M12 3 C16.97 3 21 7.03 21 12 C21 16.97 16.97 21 12 21 C7.03 21 3 16.97 3 12 C3 7.03 7.03 3 12 3 Z")
+            strokePath("M12 8 C14.21 8 16 9.79 16 12 C16 14.21 14.21 16 12 16 C9.79 16 8 14.21 8 12 C8 9.79 9.79 8 12 8 Z")
+            fillPath("M12 10.7 C12.72 10.7 13.3 11.28 13.3 12 C13.3 12.72 12.72 13.3 12 13.3 C11.28 13.3 10.7 12.72 10.7 12 C10.7 11.28 11.28 10.7 12 10.7 Z")
+        }
+    }
 }

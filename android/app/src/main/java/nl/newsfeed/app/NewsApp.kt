@@ -26,12 +26,15 @@ class NewsApp : Application(), ImageLoaderFactory {
         private set
     lateinit var translator: DutchTranslator
         private set
+    lateinit var themePreferences: nl.newsfeed.app.ui.theme.ThemePreferences
+        private set
 
     @Volatile
     private var mapLibreInitialized = false
 
     override fun onCreate() {
         super.onCreate()
+        themePreferences = nl.newsfeed.app.ui.theme.ThemePreferences(this)
         // Do NOT initialize MapLibre synchronously here — lazy-init only when Map tab opens.
         httpClient = RssClient.defaultClient(cacheDir)
         database = AppDatabase.create(this)

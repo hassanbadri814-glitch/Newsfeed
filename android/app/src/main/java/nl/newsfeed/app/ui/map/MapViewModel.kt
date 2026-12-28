@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -29,8 +28,16 @@ import nl.newsfeed.app.map.MapEvent
 import nl.newsfeed.app.map.MapRegion
 import nl.newsfeed.app.map.MapRepository
 import nl.newsfeed.app.map.MapStyleId
+import nl.newsfeed.app.map.MapUnit
 import nl.newsfeed.app.map.TerritoryState
 import nl.newsfeed.app.translate.DutchTranslator
+
+data class MapCameraTarget(
+    val lat: Double,
+    val lon: Double,
+    val zoom: Double,
+    val token: Int,
+)
 
 data class MapUiState(
     val territory: TerritoryState? = null,
@@ -44,6 +51,8 @@ data class MapUiState(
     val style: MapStyleId = MapStyleId.TACTICAL_DARK,
     val region: MapRegion = MapRegion.UKRAINE,
     val showTerritory: Boolean = true,
+    val showUnits: Boolean = true,
+    val showAttacks: Boolean = true,
     val showEvents: Boolean = true,
     val showHeatmap: Boolean = false,
     val clusterEnabled: Boolean = true,
@@ -54,16 +63,18 @@ data class MapUiState(
     val newOnly: Boolean = false,
     val selectedEventTypes: Set<EventType> = emptySet(),
     val layersOpen: Boolean = false,
+    val incidentFeedOpen: Boolean = false,
     val timelineIndex: Int = 0,
     val selectedEvent: MapEvent? = null,
     val translatedSelectedEvent: MapEvent? = null,
+    val selectedUnit: MapUnit? = null,
     val selectedTerritoryName: String? = null,
     val rangeRingsKm: List<Int> = emptyList(),
     val radar: List<RegionActivity> = emptyList(),
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val lastVisitAt: Long? = null,
-    val cameraResetToken: Int = 0,
+    val cameraTarget: MapCameraTarget? = null,
 )
 
 private data class BaseMapIntel(
@@ -80,6 +91,8 @@ class MapViewModel(
     private val style = MutableStateFlow(MapStyleId.TACTICAL_DARK)
     private val region = MutableStateFlow(MapRegion.UKRAINE)
     private val showTerritory = MutableStateFlow(true)
+    private val showUnits = MutableStateFlow(true)
+    private val showAttacks = MutableStateFlow(true)
     private val showEvents = MutableStateFlow(true)
     private val showHeatmap = MutableStateFlow(false)
     private val clusterEnabled = MutableStateFlow(true)
@@ -90,18 +103,21 @@ class MapViewModel(
     private val newOnly = MutableStateFlow(false)
     private val selectedEventTypes = MutableStateFlow<Set<EventType>>(emptySet())
     private val layersOpen = MutableStateFlow(false)
+    private val incidentFeedOpen = MutableStateFlow(false)
     private val timelineIndex = MutableStateFlow(0)
     private val selectedEvent = MutableStateFlow<MapEvent?>(null)
     private val translatedSelectedEvent = MutableStateFlow<MapEvent?>(null)
+    private val selectedUnit = MutableStateFlow<MapUnit?>(null)
     private val selectedTerritoryName = MutableStateFlow<String?>(null)
     private val rangeRingsKm = MutableStateFlow<List<Int>>(emptyList())
     private val territory = MutableStateFlow<TerritoryState?>(null)
     private val loading = MutableStateFlow(true)
     private val refreshing = MutableStateFlow(false)
     private val lastVisitAt = MutableStateFlow<Long?>(null)
-    private val cameraResetToken = MutableStateFlow(0)
+    private val cameraTarget = MutableStateFlow<MapCameraTarget?>(null)
     private val mapVisible = MutableStateFlow(false)
 
+    private var tokenSeq = 0
     private var scrubJob: Job? = null
     private var playbackJob: Job? = null
     private var translateJob: Job? = null
@@ -152,19 +168,19 @@ class MapViewModel(
         ) { terr, intel, filteredTriple, snaps, visit ->
             DataBundle(terr, intel, filteredTriple.first, filteredTriple.second, filteredTriple.third, snaps, visit)
         },
-        combine(style, region, showTerritory, showEvents, showHeatmap) { s, r, t, e, h ->
-            LayerBits(s, r, t, e, h)
+        combine(style, region, showTerritory, showUnits, showAttacks) { s, r, t, u, a ->
+            LayerBits(s, r, t, u, a)
         },
-        combine(clusterEnabled, tilt3d, showTimeline, isPlayingTimeline, autoRefresh) { cl, tilt, tl, play, auto ->
-            ModeBits(cl, tilt, tl, play, auto)
+        combine(showEvents, showHeatmap, clusterEnabled, tilt3d, showTimeline) { ev, hm, cl, tilt, tl ->
+            RenderBits(ev, hm, cl, tilt, tl)
         },
-        combine(newOnly, selectedEventTypes, layersOpen, timelineIndex, cameraResetToken) { no, types, lo, idx, reset ->
-            FilterBits(no, types, lo, idx, reset)
+        combine(newOnly, selectedEventTypes, layersOpen, incidentFeedOpen, cameraTarget) { no, types, lo, feed, cam ->
+            FilterBits(no, types, lo, feed, cam)
         },
-        combine(selectedEvent, translatedSelectedEvent, selectedTerritoryName, ringsFlow, loading) { ev, tr, tName, rings, load ->
-            SelectBits(ev, tr, tName, rings.first, rings.second, load)
+        combine(selectedEvent, translatedSelectedEvent, selectedUnit, selectedTerritoryName, ringsFlow) { ev, tr, unit, tName, rings ->
+            SelectBits(ev, tr, unit, tName, rings.first, rings.second)
         },
-    ) { data, layers, modes, filters, select ->
+    ) { data, layers, render, filters, select ->
         MapUiState(
             territory = data.territory,
             events = data.intel.events,
@@ -177,32 +193,35 @@ class MapViewModel(
             style = layers.style,
             region = layers.region,
             showTerritory = layers.showTerritory,
-            showEvents = layers.showEvents,
-            showHeatmap = layers.showHeatmap,
-            clusterEnabled = modes.clusterEnabled,
-            tilt3d = modes.tilt3d,
-            showTimeline = modes.showTimeline,
-            isPlayingTimeline = modes.isPlayingTimeline,
-            autoRefresh = modes.autoRefresh,
+            showUnits = layers.showUnits,
+            showAttacks = layers.showAttacks,
+            showEvents = render.showEvents,
+            showHeatmap = render.showHeatmap,
+            clusterEnabled = render.clusterEnabled,
+            tilt3d = render.tilt3d,
+            showTimeline = render.showTimeline,
+            isPlayingTimeline = isPlayingTimeline.value,
+            autoRefresh = autoRefresh.value,
             newOnly = filters.newOnly,
             selectedEventTypes = filters.selectedTypes,
             layersOpen = filters.layersOpen,
-            timelineIndex = filters.timelineIndex.coerceIn(0, (data.snapshots.size - 1).coerceAtLeast(0)),
+            incidentFeedOpen = filters.incidentFeedOpen,
+            timelineIndex = timelineIndex.value.coerceIn(0, (data.snapshots.size - 1).coerceAtLeast(0)),
             selectedEvent = select.selectedEvent,
             translatedSelectedEvent = select.translatedEvent,
+            selectedUnit = select.selectedUnit,
             selectedTerritoryName = select.selectedTerritoryName,
             rangeRingsKm = rangeRingsKm.value,
             radar = data.intel.radar,
-            loading = select.loading,
+            loading = loading.value,
             refreshing = refreshing.value,
             lastVisitAt = data.visit,
-            cameraResetToken = filters.cameraResetToken,
+            cameraTarget = filters.cameraTarget,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MapUiState())
 
     init {
-        // Lifecycle-aware auto-refresh: only runs while Map tab is actively visible.
         viewModelScope.launch {
             while (true) {
                 delay(5 * 60 * 1000L)
@@ -225,15 +244,14 @@ class MapViewModel(
                 newsRepository.markVisit(territory.value?.snapshotId)
             }
         }
-        if (!visible) {
-            stopTimelinePlayback()
-        }
+        if (!visible) stopTimelinePlayback()
     }
 
     fun setStyle(value: MapStyleId) { style.value = value }
+
     fun setRegion(value: MapRegion) {
         region.value = value
-        cameraResetToken.update { it + 1 }
+        cameraTarget.value = MapCameraTarget(value.lat, value.lon, value.zoom, ++tokenSeq)
     }
 
     fun jumpToRegionId(regionId: String) {
@@ -247,8 +265,20 @@ class MapViewModel(
         setRegion(target)
     }
 
-    fun resetCamera() { cameraResetToken.update { it + 1 } }
+    fun flyToEvent(event: MapEvent) {
+        incidentFeedOpen.value = false
+        cameraTarget.value = MapCameraTarget(event.lat, event.lon, 9.2, ++tokenSeq)
+        selectEvent(event)
+    }
+
+    fun resetCamera() {
+        val r = region.value
+        cameraTarget.value = MapCameraTarget(r.lat, r.lon, r.zoom, ++tokenSeq)
+    }
+
     fun toggleTerritory() { showTerritory.update { !it } }
+    fun toggleUnits() { showUnits.update { !it } }
+    fun toggleAttacks() { showAttacks.update { !it } }
     fun toggleEvents() { showEvents.update { !it } }
     fun toggleHeatmap() { showHeatmap.update { !it } }
     fun toggleClustering() { clusterEnabled.update { !it } }
@@ -261,6 +291,7 @@ class MapViewModel(
     fun toggleAutoRefresh() { autoRefresh.update { !it } }
     fun toggleNewOnly() { newOnly.update { !it } }
     fun toggleLayersSheet() { layersOpen.update { !it } }
+    fun toggleIncidentFeed() { incidentFeedOpen.update { !it } }
 
     fun toggleEventType(type: EventType?) {
         if (type == null) {
@@ -276,12 +307,12 @@ class MapViewModel(
         translateJob?.cancel()
         selectedEvent.value = event
         translatedSelectedEvent.value = null
+        selectedUnit.value = null
         selectedTerritoryName.value = null
         if (event == null) {
             rangeRingsKm.value = emptyList()
             return
         }
-        // Launch guarded translation so fast event switching can never show stale text.
         translateJob = viewModelScope.launch {
             try {
                 val (title, t1) = translator.translateToDutch(event.originalTitle, null)
@@ -300,11 +331,20 @@ class MapViewModel(
         }
     }
 
+    fun selectUnit(unit: MapUnit?) {
+        translateJob?.cancel()
+        selectedUnit.value = unit
+        selectedEvent.value = null
+        translatedSelectedEvent.value = null
+        selectedTerritoryName.value = null
+    }
+
     fun selectTerritory(name: String?) {
         translateJob?.cancel()
         selectedTerritoryName.value = name
         selectedEvent.value = null
         translatedSelectedEvent.value = null
+        selectedUnit.value = null
     }
 
     fun toggleRangeRing(km: Int) {
@@ -392,30 +432,30 @@ class MapViewModel(
         val style: MapStyleId,
         val region: MapRegion,
         val showTerritory: Boolean,
+        val showUnits: Boolean,
+        val showAttacks: Boolean,
+    )
+    private data class RenderBits(
         val showEvents: Boolean,
         val showHeatmap: Boolean,
-    )
-    private data class ModeBits(
         val clusterEnabled: Boolean,
         val tilt3d: Boolean,
         val showTimeline: Boolean,
-        val isPlayingTimeline: Boolean,
-        val autoRefresh: Boolean,
     )
     private data class FilterBits(
         val newOnly: Boolean,
         val selectedTypes: Set<EventType>,
         val layersOpen: Boolean,
-        val timelineIndex: Int,
-        val cameraResetToken: Int,
+        val incidentFeedOpen: Boolean,
+        val cameraTarget: MapCameraTarget?,
     )
     private data class SelectBits(
         val selectedEvent: MapEvent?,
         val translatedEvent: MapEvent?,
+        val selectedUnit: MapUnit?,
         val selectedTerritoryName: String?,
         val ringsGeoJson: String,
         val ringsRenderKey: Int,
-        val loading: Boolean,
     )
 
     companion object {

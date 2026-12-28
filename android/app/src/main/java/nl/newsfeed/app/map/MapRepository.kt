@@ -15,6 +15,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.cos
+import kotlin.math.sin
 
 data class TerritoryState(
     val snapshotId: String,
@@ -23,6 +25,9 @@ data class TerritoryState(
     val datetimeLabel: String?,
     val fetchedAtMillis: Long,
     val geojson: String,
+    val split: SplitTerritoryGeoJson,
+    val units: List<MapUnit>,
+    val stats: TerrainStats,
     val features: List<GeoFeature>,
     val changedIds: Set<String>,
     val fromCache: Boolean,
@@ -46,7 +51,9 @@ class MapRepository(
     private fun loadTheaterFeatures(): List<GeoFeature> {
         cachedTheaterFeatures?.let { return it }
         val raw = context.assets.open("geo/theater-boundaries.geojson").bufferedReader().use { it.readText() }
-        val parsed = GeoJsonParser.parseFeatureCollection(raw, "Natural Earth").features
+        val parsed = GeoJsonParser.parseFeatureCollection(raw, "Natural Earth").features.map {
+            it.copy(kind = "theater-boundary", status = "theater")
+        }
         cachedTheaterFeatures = parsed
         return parsed
     }
@@ -57,15 +64,15 @@ class MapRepository(
         val ukraineParsed = GeoJsonParser.parseFeatureCollection(ukraine, "DeepStateMap")
         val theaterFeatures = loadTheaterFeatures()
         val features = ukraineParsed.features + theaterFeatures
-        val state = TerritoryState(
+        val state = buildTerritoryState(
             snapshotId = ukraineParsed.snapshotId ?: "baseline",
             source = "DeepStateMap + Natural Earth",
-            sourceUrl = "https://deepstatemap.live",
             datetimeLabel = ukraineParsed.datetimeLabel?.trim() ?: "meegeleverde baseline",
             fetchedAtMillis = 0L,
-            geojson = GeoJsonParser.toFeatureCollection(features),
             features = features,
             changedIds = emptySet(),
+            deltaOccupiedKm2 = 0.0,
+            deltaLiberatedKm2 = 0.0,
             fromCache = true,
         )
         cachedBaseline = state
@@ -77,17 +84,17 @@ class MapRepository(
         try {
             val request = Request.Builder()
                 .url(DEEPSTATE_LAST)
-                .header("User-Agent", "NewsfeedAndroid/2.0")
+                .header("User-Agent", "Mozilla/5.0 (Android) Newsfeed/2.1")
                 .header("Accept", "application/json")
                 .apply { previous?.etag?.let { header("If-None-Match", it) } }
                 .get()
                 .build()
             client.newCall(request).execute().use { response ->
                 if (response.code == 304 && previous != null) {
-                    return@withContext previous.toState(changedIds = emptySet(), fromCache = true)
+                    return@withContext previous.toState(emptySet(), 0.0, 0.0, true)
                 }
                 if (!response.isSuccessful) {
-                    return@withContext previous?.toState(emptySet(), true) ?: loadBaseline()
+                    return@withContext previous?.toState(emptySet(), 0.0, 0.0, true) ?: loadBaseline()
                 }
                 val body = response.body?.readTextLimited(MAX_GEOJSON_BYTES).orEmpty()
                 val parsed = GeoJsonParser.parseDeepState(body)
@@ -98,15 +105,7 @@ class MapRepository(
                 }.orEmpty()
                 val diff = TerritorialDiffEngine.diff(previousFeatures, rawFeatures)
 
-                // Mark changed polygons so MapLibre can highlight territorial shifts in amber.
-                val features = if (diff.changedIds.isEmpty()) {
-                    rawFeatures
-                } else {
-                    rawFeatures.map { f ->
-                        if (f.id in diff.changedIds) f.copy(status = "changed") else f
-                    }
-                }
-                val geojson = GeoJsonParser.toFeatureCollection(features)
+                val geojson = GeoJsonParser.toFeatureCollection(rawFeatures)
                 val snapshotId = parsed.snapshotId ?: System.currentTimeMillis().toString()
                 val entity = TerritorySnapshotEntity(
                     snapshotId = snapshotId,
@@ -118,28 +117,29 @@ class MapRepository(
                 )
                 database.territorySnapshotDao().upsert(entity)
                 database.territorySnapshotDao().trim()
-                TerritoryState(
+
+                buildTerritoryState(
                     snapshotId = snapshotId,
                     source = "DeepStateMap",
-                    sourceUrl = "https://deepstatemap.live",
                     datetimeLabel = parsed.datetimeLabel,
                     fetchedAtMillis = entity.fetchedAtMillis,
-                    geojson = geojson,
-                    features = features,
+                    features = rawFeatures,
                     changedIds = diff.changedIds,
+                    deltaOccupiedKm2 = diff.deltaOccupiedKm2,
+                    deltaLiberatedKm2 = diff.deltaLiberatedKm2,
                     fromCache = false,
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            previous?.toState(emptySet(), true) ?: loadBaseline()
+            previous?.toState(emptySet(), 0.0, 0.0, true) ?: loadBaseline()
         }
     }
 
     suspend fun snapshotAt(id: String): TerritoryState? = withContext(Dispatchers.Default) {
         val entity = database.territorySnapshotDao().get(id) ?: return@withContext null
-        entity.toState(emptySet(), true)
+        entity.toState(emptySet(), 0.0, 0.0, true)
     }
 
     fun eventsFromArticles(
@@ -153,10 +153,17 @@ class MapRepository(
         val clusters = StoryClusterer.cluster(articles, precomputedPlaces = places)
         val annotatedById = StoryClusterer.annotate(articles, clusters).associateBy { it.id }
 
+        val placeCounts = HashMap<String, Int>()
         val out = ArrayList<MapEvent>(articles.size / 2)
         articles.forEachIndexed { index, raw ->
             val place = places.getOrNull(index) ?: return@forEachIndexed
             val article = annotatedById[raw.id] ?: raw
+
+            // Fan out multiple events at the same city deterministically so icons never pile on top of each other.
+            val occurrence = placeCounts.getOrDefault(place.name, 0)
+            placeCounts[place.name] = occurrence + 1
+            val (jLat, jLon) = applyRadialJitter(place.lat, place.lon, occurrence)
+
             out += MapEvent(
                 id = article.id,
                 title = article.title,
@@ -165,8 +172,8 @@ class MapRepository(
                 originalSummary = article.originalSummary,
                 source = article.source,
                 link = article.link,
-                lat = place.lat,
-                lon = place.lon,
+                lat = jLat,
+                lon = jLon,
                 placeName = place.name,
                 regionId = place.regionId,
                 type = EventClassifier.classify(article.originalTitle, article.originalSummary),
@@ -177,19 +184,114 @@ class MapRepository(
                 clusterId = article.clusterId,
             )
         }
-        return out
+        return out.sortedByDescending { it.publishedAtMillis ?: 0L }
     }
 
-    private fun TerritorySnapshotEntity.toState(changedIds: Set<String>, fromCache: Boolean): TerritoryState {
+    private fun TerritorySnapshotEntity.toState(
+        changedIds: Set<String>,
+        deltaOccupiedKm2: Double,
+        deltaLiberatedKm2: Double,
+        fromCache: Boolean,
+    ): TerritoryState {
         val parsed = GeoJsonParser.parseFeatureCollection(geojson, source)
+        return buildTerritoryState(
+            snapshotId = snapshotId,
+            source = source,
+            datetimeLabel = datetimeLabel,
+            fetchedAtMillis = fetchedAtMillis,
+            features = parsed.features,
+            changedIds = changedIds,
+            deltaOccupiedKm2 = deltaOccupiedKm2,
+            deltaLiberatedKm2 = deltaLiberatedKm2,
+            fromCache = fromCache,
+        )
+    }
+
+    private fun buildTerritoryState(
+        snapshotId: String,
+        source: String,
+        datetimeLabel: String?,
+        fetchedAtMillis: Long,
+        features: List<GeoFeature>,
+        changedIds: Set<String>,
+        deltaOccupiedKm2: Double,
+        deltaLiberatedKm2: Double,
+        fromCache: Boolean,
+    ): TerritoryState {
+        val occupied = ArrayList<GeoFeature>()
+        val liberated = ArrayList<GeoFeature>()
+        val contested = ArrayList<GeoFeature>()
+        val attacks = ArrayList<GeoFeature>()
+        val changed = ArrayList<GeoFeature>()
+        val theaters = ArrayList<GeoFeature>()
+        val unitFeatures = ArrayList<GeoFeature>()
+        val units = ArrayList<MapUnit>()
+
+        var occKm2 = 0.0
+        var libKm2 = 0.0
+        var contKm2 = 0.0
+
+        for (f in features) {
+            when {
+                f.kind == "theater-boundary" || f.status == "theater" -> theaters.add(f)
+                f.geometryType == "Point" || f.status == "unit" -> {
+                    unitFeatures.add(f)
+                    if (f.lat != null && f.lon != null) {
+                        units.add(MapUnit(f.id, f.name, f.description, f.lat, f.lon, f.source))
+                    }
+                }
+                f.status == "attack" -> {
+                    attacks.add(f)
+                    if (f.id in changedIds) changed.add(f)
+                }
+                f.status == "liberated" -> {
+                    liberated.add(f)
+                    libKm2 += f.areaKm2
+                    if (f.id in changedIds) changed.add(f)
+                }
+                f.status == "unknown" -> {
+                    contested.add(f)
+                    contKm2 += f.areaKm2
+                    if (f.id in changedIds) changed.add(f)
+                }
+                else -> {
+                    occupied.add(f)
+                    occKm2 += f.areaKm2
+                    if (f.id in changedIds) changed.add(f)
+                }
+            }
+        }
+
+        val split = SplitTerritoryGeoJson(
+            occupied = GeoJsonParser.toFeatureCollection(occupied),
+            liberated = GeoJsonParser.toFeatureCollection(liberated),
+            contested = GeoJsonParser.toFeatureCollection(contested),
+            attacks = GeoJsonParser.toFeatureCollection(attacks),
+            changed = GeoJsonParser.toFeatureCollection(changed),
+            theaters = GeoJsonParser.toFeatureCollection(theaters),
+            units = GeoJsonParser.toFeatureCollection(unitFeatures),
+        )
+        val stats = TerrainStats(
+            occupiedKm2 = occKm2,
+            liberatedKm2 = libKm2,
+            contestedKm2 = contKm2,
+            attackArrowCount = attacks.size,
+            unitCount = units.size,
+            deltaOccupiedKm2 = deltaOccupiedKm2,
+            deltaLiberatedKm2 = deltaLiberatedKm2,
+        )
+        val combined = GeoJsonParser.toFeatureCollection(features)
         return TerritoryState(
             snapshotId = snapshotId,
             source = source,
             sourceUrl = "https://deepstatemap.live",
             datetimeLabel = datetimeLabel,
             fetchedAtMillis = fetchedAtMillis,
-            geojson = geojson,
-            features = parsed.features,
+            geojson = combined,
+            split = split,
+            units = units,
+            stats = stats,
+            features = features,
             changedIds = changedIds,
             fromCache = fromCache,
         )
@@ -199,6 +301,17 @@ class MapRepository(
         const val DEEPSTATE_LAST = "https://deepstatemap.live/api/history/last"
         const val MAX_GEOJSON_BYTES = 15 * 1024 * 1024
         const val EMPTY_COLLECTION = """{"type":"FeatureCollection","features":[]}"""
+
+        private fun applyRadialJitter(lat: Double, lon: Double, index: Int): Pair<Double, Double> {
+            if (index == 0) return lat to lon
+            val ring = (index - 1) / 8 + 1
+            val angleDeg = ((index - 1) * 45.0) + (ring * 15.0)
+            val radiusDeg = 0.045 * ring
+            val rad = Math.toRadians(angleDeg)
+            val dLat = sin(rad) * radiusDeg
+            val dLon = (cos(rad) * radiusDeg) / cos(Math.toRadians(lat)).coerceAtLeast(0.25)
+            return (lat + dLat) to (lon + dLon)
+        }
 
         fun buildEventsGeoJson(events: List<MapEvent>, nowMillis: Long = System.currentTimeMillis()): String {
             if (events.isEmpty()) return EMPTY_COLLECTION
@@ -222,6 +335,7 @@ class MapRepository(
                                 .put("name", event.title)
                                 .put("place", event.placeName)
                                 .put("type", event.type.name)
+                                .put("icon", event.type.iconId)
                                 .put("badge", if (event.corroborationCount > 1) "✓${event.corroborationCount}" else "")
                                 .put("fresh", fresh)
                                 .put("weight", weight)
@@ -253,7 +367,6 @@ class MapRepository(
                         .put("properties", JSONObject().put("km", km).put("label", "$km km"))
                         .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)),
                 )
-                // Add north label anchor point for crisp ring distance annotation.
                 val (nLat, nLon) = Geodesic.destination(event.lat, event.lon, 0.0, km.toDouble())
                 features.put(
                     JSONObject()

@@ -23,8 +23,10 @@ class InMemoryTranslationCache : TranslationCache {
 }
 
 object TranslationKeys {
+    private val whitespaceRegex = Regex("\\s+")
+
     fun of(sourceLanguage: String, original: String): String {
-        val normalized = original.trim().replace(Regex("\\s+"), " ")
+        val normalized = whitespaceRegex.replace(original.trim(), " ")
         return "${sourceLanguage.lowercase()}::${normalized.hashCode()}::${normalized.length}"
     }
 }

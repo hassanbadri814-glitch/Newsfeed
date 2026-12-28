@@ -1,71 +1,135 @@
 package nl.newsfeed.app.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import nl.newsfeed.app.data.NewsCategory
 
-private val Ink = Color(0xFF1A1714)
-private val Paper = Color(0xFFF6F1E8)
-private val Rule = Color(0xFF8C2F2F)
-private val Gold = Color(0xFFB0893E)
+// Pure OLED True Black (#000000) — razor-sharp contrast & zero pixel power draw.
+val OledBg = Color(0xFF000000)
+val OledSurface = Color(0xFF0E131D)
+val OledSurfaceAlt = Color(0xFF171F2E)
+val OledBorder = Color(0xFF28354B)
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF1F2A37),
-    onPrimary = Color.White,
-    secondary = Rule,
-    onSecondary = Color.White,
-    tertiary = Gold,
-    background = Paper,
-    onBackground = Ink,
-    surface = Color(0xFFFFFBF5),
-    onSurface = Ink,
-    surfaceVariant = Color(0xFFE9E0D2),
-    onSurfaceVariant = Color(0xFF5B534A),
-    outline = Color(0xFFD3C7B6),
+// Midnight Sapphire Dark
+val ObsidianBg = Color(0xFF070D19)
+val ObsidianSurface = Color(0xFF101A2E)
+val ObsidianSurfaceAlt = Color(0xFF1A2842)
+val ObsidianBorder = Color(0xFF2E4266)
+
+// Crisp Alabaster Light
+val LightBg = Color(0xFFEEF3F9)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceAlt = Color(0xFFE2E8F0)
+val LightBorder = Color(0xFFCBD5E1)
+
+// Semantic tactical & category accents (verified high contrast)
+val SignalCyan = Color(0xFF38BDF8)
+val SignalCyanDeep = Color(0xFF0284C7)
+val SignalAmber = Color(0xFFFBBF24)
+val SignalAmberDeep = Color(0xFFB45309)
+val SignalEmerald = Color(0xFF34D399)
+val SignalEmeraldDeep = Color(0xFF047857)
+val SignalRose = Color(0xFFFB7185)
+val SignalRoseDeep = Color(0xFFBE123C)
+val SignalRed = Color(0xFFEF4444)
+val SignalIndigo = Color(0xFF818CF8)
+
+/** Dynamic brand accent color per news tab for instant visual orientation. */
+fun categoryAccent(category: NewsCategory, themeMode: ThemeMode): Color = when (themeMode) {
+    ThemeMode.LIGHT -> when (category) {
+        NewsCategory.DUTCH -> SignalCyanDeep
+        NewsCategory.WAR -> SignalRoseDeep
+        NewsCategory.MIDDLE_EAST -> SignalAmberDeep
+        NewsCategory.SPORT -> SignalEmeraldDeep
+    }
+    ThemeMode.OLED, ThemeMode.DARK -> when (category) {
+        NewsCategory.DUTCH -> SignalCyan
+        NewsCategory.WAR -> SignalRose
+        NewsCategory.MIDDLE_EAST -> SignalAmber
+        NewsCategory.SPORT -> SignalEmerald
+    }
+}
+
+val LocalThemeMode = staticCompositionLocalOf { ThemeMode.OLED }
+
+private val OledColors = darkColorScheme(
+    primary = SignalCyan,
+    onPrimary = Color(0xFF000A14),
+    secondary = SignalAmber,
+    onSecondary = Color(0xFF160E00),
+    tertiary = SignalEmerald,
+    onTertiary = Color(0xFF00160D),
+    error = SignalRed,
+    onError = Color.White,
+    background = OledBg,
+    onBackground = Color(0xFFFFFFFF),
+    surface = OledSurface,
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = OledSurfaceAlt,
+    onSurfaceVariant = Color(0xFFC2D0E3),
+    outline = OledBorder,
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFE8D7B8),
-    onPrimary = Color(0xFF1A1714),
-    secondary = Color(0xFFE08A7A),
-    onSecondary = Color(0xFF1A1714),
-    tertiary = Color(0xFFE0C07A),
-    background = Color(0xFF12100E),
-    onBackground = Color(0xFFF3EBDD),
-    surface = Color(0xFF1B1815),
-    onSurface = Color(0xFFF3EBDD),
-    surfaceVariant = Color(0xFF2A2520),
-    onSurfaceVariant = Color(0xFFCDBFAE),
-    outline = Color(0xFF4A433B),
+    primary = SignalCyan,
+    onPrimary = Color(0xFF04111D),
+    secondary = SignalAmber,
+    onSecondary = Color(0xFF1A1102),
+    tertiary = SignalEmerald,
+    onTertiary = Color(0xFF041B12),
+    error = SignalRose,
+    onError = Color(0xFF1E050A),
+    background = ObsidianBg,
+    onBackground = Color(0xFFFFFFFF),
+    surface = ObsidianSurface,
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = ObsidianSurfaceAlt,
+    onSurfaceVariant = Color(0xFFC7D4E7),
+    outline = ObsidianBorder,
+)
+
+private val LightColors = lightColorScheme(
+    primary = SignalCyanDeep,
+    onPrimary = Color.White,
+    secondary = SignalAmberDeep,
+    onSecondary = Color.White,
+    tertiary = SignalEmeraldDeep,
+    onTertiary = Color.White,
+    error = SignalRoseDeep,
+    onError = Color.White,
+    background = LightBg,
+    onBackground = Color(0xFF0F172A),
+    surface = LightSurface,
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = LightSurfaceAlt,
+    onSurfaceVariant = Color(0xFF334155),
+    outline = LightBorder,
 )
 
 @Composable
 fun NewsfeedTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    themeMode: ThemeMode = ThemeMode.OLED,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val colors = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkColors
-        else -> LightColors
+    val colors = when (themeMode) {
+        ThemeMode.OLED -> OledColors
+        ThemeMode.DARK -> DarkColors
+        ThemeMode.LIGHT -> LightColors
     }
-    MaterialTheme(
-        colorScheme = colors.copy(
-            background = Color.Transparent,
-            surface = colors.surface.copy(alpha = 0.72f),
-        ),
-        typography = NewsTypography,
-        content = content,
-    )
+    CompositionLocalProvider(
+        LocalThemeMode provides themeMode,
+        LocalContentColor provides colors.onSurface,
+    ) {
+        MaterialTheme(
+            colorScheme = colors,
+            typography = NewsTypography,
+            content = content,
+        )
+    }
 }

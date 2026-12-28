@@ -8,6 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import nl.newsfeed.app.NewsApp
 import java.util.concurrent.TimeUnit
 
@@ -18,9 +19,11 @@ class NewsRefreshWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? NewsApp ?: return Result.retry()
         return try {
-            app.repository.refreshAll()
+            app.repository.refreshAll(force = true)
             app.repository.translateRecent()
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.retry()
         }

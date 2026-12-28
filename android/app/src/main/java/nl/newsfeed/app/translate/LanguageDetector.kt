@@ -1,6 +1,9 @@
 package nl.newsfeed.app.translate
 
 object LanguageDetector {
+    private val nonWordRegex = Regex("[^\\p{L}\\p{N}]+")
+    private val whitespaceRegex = Regex("\\s+")
+
     private val dutchHints = setOf(
         "de", "het", "een", "van", "en", "in", "op", "voor", "met", "dat", "die",
         "niet", "zijn", "ook", "naar", "bij", "om", "aan", "wordt", "werd", "heeft",
@@ -20,8 +23,12 @@ object LanguageDetector {
 
         val tokens = tokenize(text)
         if (tokens.isEmpty()) return false
-        val dutchScore = tokens.count { it in dutchHints }
-        val englishScore = tokens.count { it in englishHints }
+        var dutchScore = 0
+        var englishScore = 0
+        for (token in tokens) {
+            if (token in dutchHints) dutchScore++
+            if (token in englishHints) englishScore++
+        }
         if (dutchScore >= 2 && dutchScore > englishScore) return true
         if (englishScore >= 2 && englishScore > dutchScore) return false
         if (sourceLanguage.equals("en", ignoreCase = true) ||
@@ -34,18 +41,16 @@ object LanguageDetector {
 
     fun detectLanguageCode(text: String, sourceLanguage: String? = null): String {
         if (isDutch(text, sourceLanguage)) return "nl"
-        if (!sourceLanguage.isNullOrBlank() && sourceLanguage != "nl") return sourceLanguage.lowercase()
+        if (!sourceLanguage.isNullOrBlank() && !sourceLanguage.equals("nl", ignoreCase = true)) {
+            return sourceLanguage.lowercase()
+        }
         if (looksLikeArabic(text)) return "ar"
         if (looksLikeCyrillic(text)) return "ru"
-        val tokens = tokenize(text)
-        val englishScore = tokens.count { it in englishHints }
-        return if (englishScore > 0) "en" else "en"
+        return "en"
     }
 
     private fun tokenize(text: String): List<String> =
-        text.lowercase()
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-            .split(Regex("\\s+"))
+        whitespaceRegex.split(nonWordRegex.replace(text.lowercase(), " "))
             .filter { it.isNotBlank() }
 
     private fun looksLikeArabic(text: String): Boolean =

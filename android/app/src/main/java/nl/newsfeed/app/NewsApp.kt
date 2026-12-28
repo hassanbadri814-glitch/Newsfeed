@@ -12,10 +12,13 @@ import nl.newsfeed.app.db.RoomTranslationCache
 import nl.newsfeed.app.map.MapRepository
 import nl.newsfeed.app.translate.DutchTranslator
 import nl.newsfeed.app.work.NewsRefreshWorker
+import okhttp3.OkHttpClient
 import org.maplibre.android.MapLibre
 
 class NewsApp : Application(), ImageLoaderFactory {
     lateinit var database: AppDatabase
+        private set
+    lateinit var httpClient: OkHttpClient
         private set
     lateinit var repository: NewsRepository
         private set
@@ -23,33 +26,61 @@ class NewsApp : Application(), ImageLoaderFactory {
         private set
     lateinit var translator: DutchTranslator
         private set
+    lateinit var themePreferences: nl.newsfeed.app.ui.theme.ThemePreferences
+        private set
+
+    @Volatile
+    private var mapLibreInitialized = false
 
     override fun onCreate() {
         super.onCreate()
-        MapLibre.getInstance(this)
+        themePreferences = nl.newsfeed.app.ui.theme.ThemePreferences(this)
+        // Do NOT initialize MapLibre synchronously here — lazy-init only when Map tab opens.
+        httpClient = RssClient.defaultClient(cacheDir)
         database = AppDatabase.create(this)
         translator = DutchTranslator(RoomTranslationCache(database.translationDao()))
         repository = NewsRepository(
             database = database,
-            rssClient = RssClient(RssClient.defaultClient(cacheDir), database.feedCacheDao()),
+            rssClient = RssClient(httpClient, database.feedCacheDao()),
             translator = translator,
         )
-        mapRepository = MapRepository(this, database)
+        mapRepository = MapRepository(this, database, httpClient)
         NewsRefreshWorker.enqueue(this)
+    }
+
+    fun ensureMapLibreInitialized() {
+        if (!mapLibreInitialized) {
+            synchronized(this) {
+                if (!mapLibreInitialized) {
+                    MapLibre.getInstance(this)
+                    mapLibreInitialized = true
+                }
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_COMPLETE) {
+            translator.close()
+        }
     }
 
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
-            .crossfade(true)
+            .okHttpClient(httpClient)
+            // Avoid expensive crossfade animations on rapid LazyColumn thumbnail scrolling.
+            .crossfade(false)
+            .respectCacheHeaders(false)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.22)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("coil_images"))
-                    .maxSizeBytes(40L * 1024 * 1024)
+                    .maxSizeBytes(48L * 1024 * 1024)
                     .build()
             }
             .build()

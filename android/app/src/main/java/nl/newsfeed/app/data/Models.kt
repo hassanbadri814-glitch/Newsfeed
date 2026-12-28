@@ -80,6 +80,7 @@ data class FeedFetchResult(
     val durationMs: Long = 0L,
     val fromCache: Boolean = false,
     val httpCode: Int? = null,
+    val notModified: Boolean = false,
 )
 
 data class SourceHealth(

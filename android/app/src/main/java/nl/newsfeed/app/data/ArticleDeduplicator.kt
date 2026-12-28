@@ -4,15 +4,19 @@ import java.net.URI
 import java.util.Locale
 
 object ArticleDeduplicator {
+    private val nonWordRegex = Regex("[^\\p{L}\\p{N}]+")
+    private val whitespaceRegex = Regex("\\s+")
+    private val significantQueryKeys = setOf("id", "article", "p", "story", "newsid", "aid")
+
     fun deduplicate(articles: List<NewsArticle>): List<NewsArticle> {
         val ranked = articles.sortedWith(
             compareByDescending<NewsArticle> { it.publishedAtMillis ?: Long.MIN_VALUE }
                 .thenByDescending { !it.imageUrl.isNullOrBlank() }
                 .thenByDescending { it.summary.length },
         )
-        val seenLinks = LinkedHashSet<String>()
-        val seenTitles = LinkedHashSet<String>()
-        val result = mutableListOf<NewsArticle>()
+        val seenLinks = HashSet<String>(ranked.size)
+        val seenTitles = HashSet<String>(ranked.size)
+        val result = ArrayList<NewsArticle>(ranked.size)
         for (article in ranked) {
             val linkKey = normalizeLink(article.link)
             val titleKey = normalizeTitle(article.originalTitle.ifBlank { article.title })
@@ -39,15 +43,26 @@ object ArticleDeduplicator {
             val uri = URI(trimmed)
             val host = uri.host?.lowercase(Locale.US).orEmpty()
             val path = uri.path.orEmpty().trimEnd('/').lowercase(Locale.US)
-            "$host$path"
+            val queryPart = uri.rawQuery
+                ?.split('&')
+                ?.mapNotNull { pair ->
+                    val key = pair.substringBefore('=').lowercase(Locale.US)
+                    if (key in significantQueryKeys && '=' in pair) pair.lowercase(Locale.US) else null
+                }
+                ?.sorted()
+                ?.joinToString("&")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "?$it" }
+                .orEmpty()
+            "$host$path$queryPart"
         } catch (_: Exception) {
             trimmed.lowercase(Locale.US).substringBefore('?').trimEnd('/')
         }
     }
 
     fun normalizeTitle(title: String): String =
-        title.lowercase(Locale.US)
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        whitespaceRegex.replace(
+            nonWordRegex.replace(title.lowercase(Locale.US), " "),
+            " ",
+        ).trim()
 }

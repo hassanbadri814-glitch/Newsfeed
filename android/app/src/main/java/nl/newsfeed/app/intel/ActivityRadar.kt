@@ -2,6 +2,7 @@ package nl.newsfeed.app.intel
 
 import nl.newsfeed.app.data.NewsArticle
 import nl.newsfeed.app.map.Gazetteer
+import nl.newsfeed.app.map.GeoPlace
 
 data class RegionActivity(
     val regionId: String,
@@ -27,16 +28,35 @@ object ActivityRadar {
     fun compute(
         articles: List<NewsArticle>,
         nowMillis: Long = System.currentTimeMillis(),
+        precomputedPlaces: List<GeoPlace?>? = null,
     ): List<RegionActivity> {
-        val located = articles.map { article ->
-            article to Gazetteer.locate("${article.originalTitle} ${article.originalSummary} ${article.title}")
+        val located = articles.mapIndexed { index, article ->
+            val place = if (precomputedPlaces != null && index < precomputedPlaces.size) {
+                precomputedPlaces[index]
+            } else {
+                Gazetteer.locate("${article.originalTitle} ${article.originalSummary} ${article.title}")
+            }
+            article to place
         }
         return regions.map { (id, label) ->
-            val relevant = located.mapNotNull { (article, place) ->
-                if (place?.regionId == id || (id == "nl" && article.category.id == "nl")) article else null
+            val spark = IntArray(6)
+            var recent = 0
+            var baseline = 0
+            for ((article, place) in located) {
+                val matches = place?.regionId == id || (id == "nl" && article.category.id == "nl")
+                if (!matches) continue
+                val t = article.publishedAtMillis ?: continue
+                val ageMs = (nowMillis - t).coerceAtLeast(0L)
+                val hours = ageMs / 3_600_000.0
+                if (hours <= 6.0) recent++
+                if (hours <= 24.0) {
+                    baseline++
+                    val bucketFromEnd = (ageMs / (4L * 3_600_000L)).toInt()
+                    if (bucketFromEnd in 0..5) {
+                        spark[5 - bucketFromEnd]++
+                    }
+                }
             }
-            val recent = relevant.count { ageHours(it, nowMillis) <= 6.0 }
-            val baseline = relevant.count { ageHours(it, nowMillis) <= 24.0 }
             val hourlyRecent = recent / 6.0
             val older = (baseline - recent).coerceAtLeast(0)
             val hourlyBaseline = older / 18.0
@@ -44,14 +64,6 @@ object ActivityRadar {
                 hourlyRecent > hourlyBaseline * 1.35 && recent >= 2 -> RegionActivity.Trend.RISING
                 hourlyBaseline > 0 && hourlyRecent < hourlyBaseline * 0.65 -> RegionActivity.Trend.FALLING
                 else -> RegionActivity.Trend.STABLE
-            }
-            val spark = (5 downTo 0).map { bucket ->
-                val end = nowMillis - bucket * 4 * 60 * 60 * 1000L
-                val start = end - 4 * 60 * 60 * 1000L
-                relevant.count { article ->
-                    val t = article.publishedAtMillis ?: return@count false
-                    t in start until end
-                }
             }
             RegionActivity(
                 regionId = id,
@@ -61,13 +73,8 @@ object ActivityRadar {
                 hourlyRecent = hourlyRecent,
                 hourlyBaseline = hourlyBaseline,
                 trend = trend,
-                sparkline = spark,
+                sparkline = spark.toList(),
             )
         }
-    }
-
-    private fun ageHours(article: NewsArticle, now: Long): Double {
-        val t = article.publishedAtMillis ?: return 999.0
-        return ((now - t).coerceAtLeast(0L)) / 3_600_000.0
     }
 }

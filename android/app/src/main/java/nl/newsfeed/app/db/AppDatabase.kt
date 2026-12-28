@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -16,8 +18,8 @@ import androidx.room.RoomDatabase
         TerritorySnapshotEntity::class,
         VisitStateEntity::class,
     ],
-    version = 2,
-    exportSchema = false,
+    version = 3,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
@@ -30,9 +32,24 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun visitStateDao(): VisitStateDao
 
     companion object {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_articles_categoryId_fetchedAtMillis ON articles(categoryId, fetchedAtMillis)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_articles_translated ON articles(translated)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_territory_snapshots_fetchedAtMillis ON territory_snapshots(fetchedAtMillis)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "newsfeed.db")
-                .fallbackToDestructiveMigration()
+                .addMigrations(MIGRATION_2_3)
+                .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }
 }
